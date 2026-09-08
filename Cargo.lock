@@ -310,10 +310,14 @@ dependencies = [
  "domain",
  "platform-fs",
  "protocol",
+ "rusqlite",
  "serde",
  "serde_json",
+ "state-store",
  "tempfile",
  "thiserror",
+ "time",
+ "uuid",
 ]
 
 [[package]]
