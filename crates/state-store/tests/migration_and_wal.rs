@@ -68,10 +68,12 @@ fn test_migrations_fresh_and_incremental_v2_to_v3() {
         .prepare("SELECT max(version) FROM _schema_migrations")
         .unwrap();
     let max_v: u32 = stmt.query_row([], |r| r.get(0)).unwrap();
-    assert_eq!(max_v, 4);
+    assert_eq!(max_v, 5);
 
-    let table_check = reader.prepare("SELECT batch_id, relative_path FROM baseline_entries");
-    assert!(table_check.is_ok());
+    let batch_head_col = reader.prepare("SELECT head_revision FROM batches");
+    assert!(batch_head_col.is_ok());
+    let cb_lineage_cols = reader.prepare("SELECT parent_revision, attempt_id FROM change_blobs");
+    assert!(cb_lineage_cols.is_ok());
     // 4. Verify atomic registration persistence with git_commit_hash succeeds on the migrated database
     let proj_id = ProjectId::new_v7();
     let ws_id = WorkspaceId::new_v7();

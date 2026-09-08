@@ -10,6 +10,7 @@ members = [
     "crates/platform-fs",
     "crates/git-engine",
     "crates/project-registry",
+    "crates/workspace-engine",
     "crates/application",
 ]
 

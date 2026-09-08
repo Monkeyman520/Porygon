@@ -21,3 +21,10 @@ Shared vocabulary and concept definitions for the **Unified Durable Tool Runtime
 - **Content Store:** Physical storage managing encrypted blobs, ChangeBlobs, recovery reserves, and transactional quota reservations.
 - **Git Inspector:** A constrained, read-only Git plumbing execution wrapper with all hook, filter, and external diff vectors scrubbed.
 - **Batch VFS:** An isolated virtual filesystem presenting the committed baseline plus active batch changes away from the real workspace.
+
+## Delivery Phases & Milestones
+
+- **Phase 1 (Foundation Infrastructure - U1..U4):** `T0001`–`T0005`. Domain state machines, SQLite WAL writer, scheduler fencing, encrypted blob store, handle-relative platform confinement, and Git inspector.
+- **Phase 2 (Editing Core - U5..U7):** `T0006`–`T0010`. Reconstructible Batch VFS, text policy resolver, safe Git worktree writer, validation command profiles, and recoverable publishing journals (`COMMIT_DECIDED`).
+- **Phase 3 (Execution & Access - U8..U9):** `T0011`–`T0015`. Sandboxed Monty pool with memoized host-call replay, role-separated authenticated local IPC, causal query projections, and trusted control CLI.
+- **Phase 4 (Productization & Hardening - U10):** `T0016`–`T0019`. Disposable stdio MCP adapter, local control UI, per-user service lifecycle & backup/restore, and cross-adapter release hardening gates.

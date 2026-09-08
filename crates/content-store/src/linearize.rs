@@ -77,6 +77,7 @@ impl CrossStoreCoordinator {
         &self,
         batch_id: BatchId,
         operation_id: OperationId,
+        expected_parent_revision: Option<u64>,
         mutations: &[PreparedMutation],
     ) -> Result<Vec<ChangeBlobId>, LinearizationError> {
         let intent_id = format!("intent-{}", uuid::Uuid::now_v7());
@@ -96,8 +97,10 @@ impl CrossStoreCoordinator {
         let mut blob_refs = Vec::new();
         let mut changes = Vec::with_capacity(mutations.len());
 
-        // Step 2: Finalize all participating physical blobs (before, after, patch)
+        // Step 2: Finalize all participating physical blobs (before, after, patch) and bind digests to ChangeBlob
         for m in mutations {
+            let mut change = m.change.clone();
+
             if let Some(before) = &m.before_bytes {
                 let digest = self
                     .blob_store
@@ -107,6 +110,7 @@ impl CrossStoreCoordinator {
                     digest.as_str().to_string(),
                     before.len() as u64,
                 ));
+                change.before_blob = Some(digest);
             }
             if let Some(after) = &m.after_bytes {
                 let digest = self
@@ -117,6 +121,7 @@ impl CrossStoreCoordinator {
                     digest.as_str().to_string(),
                     after.len() as u64,
                 ));
+                change.after_blob = Some(digest);
             }
             if let Some(patch) = &m.patch_bytes {
                 let digest = self
@@ -127,19 +132,19 @@ impl CrossStoreCoordinator {
                     digest.as_str().to_string(),
                     patch.len() as u64,
                 ));
+                change.patch_blob = Some(digest);
             }
-            changes.push(m.change.clone());
+            changes.push(change);
         }
-
         // Step 3: Inject process crash if configured, right before SQLite atomic transaction
         if self.fault_point == FaultInjectionPoint::CrashBeforeSqliteCommit {
             std::process::exit(99);
         }
 
         // Step 4 & 5: Commit all references and mark intent COMMITTED in ONE atomic SQLite transaction
+        // Step 4 & 5: Commit all references and mark intent COMMITTED with CAS head advancement in ONE atomic SQLite transaction
         self.state_store
-            .commit_linearized_batch(Some(intent_id), blob_refs, changes)?;
-
+            .commit_linearized_batch(Some(intent_id), expected_parent_revision, blob_refs, changes)?;
         let committed_ids = mutations.iter().map(|m| m.change.change_id).collect();
         Ok(committed_ids)
     }

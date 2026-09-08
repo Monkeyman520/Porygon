@@ -144,6 +144,8 @@ fn test_cross_store_atomic_multi_file_mutation() {
         workspace_id: ws_id,
         batch_id,
         operation_id: op_id,
+        attempt_id: Some(domain::AttemptId::new_v7()),
+        parent_revision: 0,
         sequence: 1,
         change_type: ChangeType::Replace,
         original_path: PathBuf::from("src/lib.rs"),
@@ -167,7 +169,7 @@ fn test_cross_store_atomic_multi_file_mutation() {
     };
 
     let committed_ids = coordinator
-        .commit_prepared_mutations(batch_id, op_id, &[mutation])
+        .commit_prepared_mutations(batch_id, op_id, Some(0), &[mutation])
         .unwrap();
     assert_eq!(committed_ids.len(), 1);
 

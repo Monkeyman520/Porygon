@@ -28,6 +28,14 @@ pub enum StateStoreError {
         current_gen: u64,
         attempted_gen: u64,
     },
+    #[error(
+        "Batch head revision conflict for batch {batch_id}: expected revision {expected}, actual {actual}"
+    )]
+    HeadRevisionConflict {
+        batch_id: BatchId,
+        expected: u64,
+        actual: u64,
+    },
     #[error("Operation not found: {0}")]
     OperationNotFound(String),
     #[error("Actor channel closed")]
@@ -108,6 +116,7 @@ pub enum DbCommand {
     },
     CommitLinearizedBatch {
         intent_id: Option<String>,
+        expected_parent_revision: Option<u64>,
         blobs: Vec<(ProjectId, String, u64)>,
         changes: Vec<domain::ChangeBlob>,
         reply: Sender<Result<(), StateStoreError>>,
@@ -366,10 +375,12 @@ impl StateStoreWriter {
         rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
     }
 
-    /// Commits all blob references and ChangeBlobs in a single atomic SQLite transaction, updating intent to COMMITTED (KTD4).
+    /// Commits all blob references and ChangeBlobs in a single atomic SQLite transaction, updating intent to COMMITTED (KTD4),
+    /// and validates/advances the batch head revision using compare-and-swap (Spec §11.3).
     pub fn commit_linearized_batch(
         &self,
         intent_id: Option<String>,
+        expected_parent_revision: Option<u64>,
         blobs: Vec<(ProjectId, String, u64)>,
         changes: Vec<domain::ChangeBlob>,
     ) -> Result<(), StateStoreError> {
@@ -377,6 +388,7 @@ impl StateStoreWriter {
         self.sender
             .send(DbCommand::CommitLinearizedBatch {
                 intent_id,
+                expected_parent_revision,
                 blobs,
                 changes,
                 reply,
@@ -846,6 +858,7 @@ fn run_writer_loop(
             }
             DbCommand::CommitLinearizedBatch {
                 intent_id,
+                expected_parent_revision,
                 blobs,
                 changes,
                 reply,
@@ -855,6 +868,37 @@ fn run_writer_loop(
                     let now = OffsetDateTime::now_utc()
                         .format(&Rfc3339)
                         .unwrap_or_default();
+
+                    // If changes are present and expected_parent_revision is specified, perform CAS on batch head_revision
+                    if let (Some(first_change), Some(expected_rev)) = (changes.first(), expected_parent_revision) {
+                        let batch_id = first_change.batch_id;
+                        let current_rev: u64 = tx.query_row(
+                            "SELECT head_revision FROM batches WHERE batch_id = ?1",
+                            params![batch_id.to_string()],
+                            |r| r.get(0),
+                        )?;
+
+                        if current_rev != expected_rev {
+                            return Err(StateStoreError::HeadRevisionConflict {
+                                batch_id,
+                                expected: expected_rev,
+                                actual: current_rev,
+                            });
+                        }
+
+                        let max_seq = changes.iter().map(|c| c.sequence).max().unwrap_or(expected_rev);
+                        let rows_updated = tx.execute(
+                            "UPDATE batches SET head_revision = ?1, updated_at = ?2 WHERE batch_id = ?3 AND head_revision = ?4",
+                            params![max_seq, now, batch_id.to_string(), expected_rev],
+                        )?;
+                        if rows_updated == 0 {
+                            return Err(StateStoreError::HeadRevisionConflict {
+                                batch_id,
+                                expected: expected_rev,
+                                actual: current_rev,
+                            });
+                        }
+                    }
 
                     if let Some(id) = &intent_id {
                         tx.execute(
@@ -877,8 +921,8 @@ fn run_writer_loop(
                                 change_id, project_id, workspace_id, batch_id, operation_id, sequence,
                                 change_type, original_path, resolved_path, project_relative_path,
                                 before_blob, after_blob, patch_blob, before_metadata_json, after_metadata_json,
-                                format_decision_source, created_at
-                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                                format_decision_source, created_at, parent_revision, attempt_id
+                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                             params![
                                 change.change_id.to_string(),
                                 change.project_id.to_string(),
@@ -896,7 +940,9 @@ fn run_writer_loop(
                                 serde_json::to_string(&change.before_metadata).unwrap_or_default(),
                                 serde_json::to_string(&change.after_metadata).unwrap_or_default(),
                                 change.format_decision_source,
-                                now
+                                now,
+                                change.parent_revision,
+                                change.attempt_id.map(|a| a.to_string()),
                             ],
                         )?;
                     }

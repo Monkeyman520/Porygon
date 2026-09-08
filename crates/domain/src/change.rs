@@ -1,8 +1,7 @@
-use crate::id::{BatchId, BlobDigest, ChangeBlobId, OperationId, ProjectId, WorkspaceId};
+use crate::id::{AttemptId, BatchId, BlobDigest, ChangeBlobId, OperationId, ProjectId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use time::OffsetDateTime;
-
 /// Type of file modification in a ChangeBlob (Spec §11.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -33,6 +32,8 @@ pub struct ChangeBlob {
     pub workspace_id: WorkspaceId,
     pub batch_id: BatchId,
     pub operation_id: OperationId,
+    pub attempt_id: Option<AttemptId>,
+    pub parent_revision: u64,
     pub sequence: u64,
     pub change_type: ChangeType,
     pub original_path: PathBuf,

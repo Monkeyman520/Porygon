@@ -173,6 +173,15 @@ pub const MIGRATIONS: &[Migration] = &[
         CREATE INDEX IF NOT EXISTS idx_baseline_entries_batch ON baseline_entries(batch_id);
         "#,
     },
+    Migration {
+        version: 5,
+        name: "batch_head_revision_and_change_lineage",
+        sql: r#"
+        ALTER TABLE batches ADD COLUMN head_revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE change_blobs ADD COLUMN parent_revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE change_blobs ADD COLUMN attempt_id TEXT;
+        "#,
+    },
 ];
 
 pub fn compute_checksum(sql: &str) -> String {

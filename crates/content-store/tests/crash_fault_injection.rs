@@ -52,6 +52,8 @@ fn test_subprocess_coordinator_crash_before_sqlite_commit() {
             workspace_id: ws_id,
             batch_id,
             operation_id: op_id,
+            attempt_id: Some(domain::AttemptId::new_v7()),
+            parent_revision: 0,
             sequence: 1,
             change_type: ChangeType::Replace,
             original_path: PathBuf::from("src/crashed.rs"),
@@ -74,8 +76,7 @@ fn test_subprocess_coordinator_crash_before_sqlite_commit() {
             patch_bytes: None,
         };
 
-        // This call will write physical files, log PREPARING intent, then abort with exit code 99
-        let _ = coordinator.commit_prepared_mutations(batch_id, op_id, &[mutation]);
+        let _ = coordinator.commit_prepared_mutations(batch_id, op_id, Some(0), &[mutation]);
     }
 }
 

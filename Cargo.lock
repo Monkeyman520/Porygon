@@ -941,6 +941,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "workspace-engine"
+version = "0.1.0"
+dependencies = [
+ "content-store",
+ "domain",
+ "git-engine",
+ "hex",
+ "parking_lot",
+ "platform-fs",
+ "policy",
+ "project-registry",
+ "protocol",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "state-store",
+ "tempfile",
+ "thiserror",
+ "time",
+ "uuid",
+]
+
+[[package]]
 name = "zerocopy"
 version = "0.8.56"
 source = "registry+https://github.com/rust-lang/crates.io-index"
