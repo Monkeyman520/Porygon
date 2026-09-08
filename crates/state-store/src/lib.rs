@@ -1,0 +1,11 @@
+//! Durable SQLite WAL persistence store with dedicated single-writer actor and tamper-evident audit log.
+
+pub mod actor;
+pub mod audit;
+pub mod migrations;
+pub mod schema;
+
+pub use schema::*;
+
+pub use actor::*;
+pub use audit::*;

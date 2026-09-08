@@ -1,0 +1,169 @@
+use rusqlite::{Connection, Result};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum MigrationError {
+    #[error("SQLite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("Checksum mismatch for migration {version}: expected {expected}, found {found}")]
+    ChecksumMismatch {
+        version: u32,
+        expected: String,
+        found: String,
+    },
+    #[error(
+        "Database has newer schema version {db_version} than supported binary version {binary_version}"
+    )]
+    VersionDowngrade {
+        db_version: u32,
+        binary_version: u32,
+    },
+}
+
+pub struct Migration {
+    pub version: u32,
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "initial_schema",
+    sql: r#"
+        CREATE TABLE IF NOT EXISTS _schema_migrations (
+            version INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            checksum TEXT NOT NULL,
+            applied_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS projects (
+            project_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS workspaces (
+            workspace_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id),
+            canonical_root TEXT NOT NULL,
+            volume_id TEXT NOT NULL,
+            security_grade TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS batches (
+            batch_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+            project_id TEXT NOT NULL REFERENCES projects(project_id),
+            state TEXT NOT NULL CHECK (state IN ('OPEN', 'PREPARING', 'SEALED', 'VALIDATING', 'WAITING_APPROVAL', 'PUBLISHING', 'PUBLISHED', 'ABORTING_QUOTA', 'ABORTED_QUOTA', 'CONFLICTED', 'RECOVERY_REQUIRED')),
+            base_commit_hash TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS operations (
+            operation_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id),
+            workspace_id TEXT REFERENCES workspaces(workspace_id),
+            batch_id TEXT REFERENCES batches(batch_id),
+            client_request_id TEXT NOT NULL,
+            principal TEXT NOT NULL,
+            capability_audience TEXT NOT NULL,
+            request_digest TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('RECEIVED', 'VALIDATED', 'WAITING_APPROVAL', 'QUEUED', 'CLAIMED', 'RUNNING', 'VERIFYING', 'SUCCEEDED', 'FAILED', 'CANCEL_REQUESTED', 'CANCELLED', 'UNKNOWN', 'RECOVERY_REQUIRED')),
+            claim_generation INTEGER NOT NULL DEFAULT 0,
+            worker_lease_until TEXT,
+            result_json TEXT,
+            error_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CONSTRAINT uq_client_request UNIQUE (principal, capability_audience, project_id, client_request_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS audit_events (
+            event_id TEXT PRIMARY KEY,
+            sequence INTEGER NOT NULL UNIQUE,
+            operation_id TEXT REFERENCES operations(operation_id),
+            batch_id TEXT REFERENCES batches(batch_id),
+            event_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            prev_hash TEXT NOT NULL,
+            hash TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_operations_state ON operations(state);
+        CREATE INDEX IF NOT EXISTS idx_audit_events_seq ON audit_events(sequence);
+        "#,
+}];
+
+pub fn compute_checksum(sql: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(sql.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+pub fn apply_migrations(conn: &mut Connection) -> Result<(), MigrationError> {
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = FULL;",
+    )?;
+
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS _schema_migrations (
+            version INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            checksum TEXT NOT NULL,
+            applied_at TEXT NOT NULL
+        )",
+        [],
+    )?;
+
+    let applied: Vec<(u32, String)> = {
+        let mut stmt =
+            conn.prepare("SELECT version, checksum FROM _schema_migrations ORDER BY version ASC")?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    let max_applied = applied.last().map(|(v, _)| *v).unwrap_or(0);
+    let max_supported = MIGRATIONS.last().map(|m| m.version).unwrap_or(0);
+
+    if max_applied > max_supported {
+        return Err(MigrationError::VersionDowngrade {
+            db_version: max_applied,
+            binary_version: max_supported,
+        });
+    }
+
+    for (version, existing_checksum) in applied {
+        if let Some(m) = MIGRATIONS.iter().find(|m| m.version == version) {
+            let current_checksum = compute_checksum(m.sql);
+            if existing_checksum != current_checksum {
+                return Err(MigrationError::ChecksumMismatch {
+                    version,
+                    expected: existing_checksum,
+                    found: current_checksum,
+                });
+            }
+        }
+    }
+
+    let tx = conn.transaction()?;
+    for m in MIGRATIONS.iter().filter(|m| m.version > max_applied) {
+        let checksum = compute_checksum(m.sql);
+        tx.execute_batch(m.sql)?;
+        let now = time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default();
+        tx.execute(
+            "INSERT INTO _schema_migrations (version, name, checksum, applied_at) VALUES (?1, ?2, ?3, ?4)",
+            (&m.version, &m.name, &checksum, &now),
+        )?;
+    }
+    tx.commit()?;
+
+    Ok(())
+}

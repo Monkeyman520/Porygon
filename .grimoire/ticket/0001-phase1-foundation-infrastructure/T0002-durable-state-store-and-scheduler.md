@@ -2,7 +2,7 @@
 
 **Ticket ID:** T0002  
 **Source:** `docs/unified-durable-tool-runtime-architecture-spec.md` §8, §16.1, §22, §23; `docs/unified-tool-runtime-plan.md` U2; KTD2, KTD3, KTD10, KTD15, KTD19  
-**Status:** Todo
+**Status:** Done
 
 ## Goal
 
@@ -39,13 +39,13 @@ Implement the SQLite WAL persistence layer with a dedicated single-writer actor,
 
 ## Acceptance
 
-- [ ] SQLite startup configures WAL mode, `synchronous=FULL`, and verifies migration checksums. Incompatible schema or checksum mismatch halts startup safely.
-- [ ] AE1 verified: Killing a mock client after database acceptance returns the identical operation on resubmission of the same client request ID.
-- [ ] Submitting the same client request ID with an altered request payload returns a non-disclosing conflict error.
-- [ ] Worker fencing test: When a lease expires and generation advances, any write attempt from the old generation is rejected.
-- [ ] Audit integrity test: Modifying, reordering, or deleting any historical audit record causes hash-chain verification to fail.
-- [ ] Read transactions do not hold long locks; event-sequence watermark pagination functions under continuous background writes.
-- [ ] Retry classifier categorizes read transient errors as retryable, permission denials and invalid inputs as non-retryable.
+- [x] SQLite startup configures WAL mode, `synchronous=FULL`, and verifies migration checksums. Incompatible schema or checksum mismatch halts startup safely.
+- [x] AE1 verified: Killing a mock client after database acceptance returns the identical operation on resubmission of the same client request ID.
+- [x] Submitting the same client request ID with an altered request payload returns a non-disclosing conflict error.
+- [x] Worker fencing test: When a lease expires and generation advances, any write attempt from the old generation is rejected.
+- [x] Audit integrity test: Modifying, reordering, or deleting any historical audit record causes hash-chain verification to fail.
+- [x] Read transactions do not hold long locks; event-sequence watermark pagination functions under continuous background writes.
+- [x] Retry classifier categorizes read transient errors as retryable, permission denials and invalid inputs as non-retryable.
 
 ## Out of Scope
 
