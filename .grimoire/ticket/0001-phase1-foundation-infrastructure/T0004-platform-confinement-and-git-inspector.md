@@ -6,8 +6,7 @@
 
 ## Goal
 
-Implement platform-specific handle-relative path confinement (Linux `openat2` and Windows 11 24H2+ file ID/reparse point validation), OS credential-backed `KeyProvider` implementations, and the read-only constrained Git inspector that executes Git plumbing commands with all extension and hook vectors scrubbed.
-
+Implement platform-specific handle-relative path confinement (Linux `openat2` and Windows 11 24H2+ file ID/reparse point validation), OS credential-backed `KeyProvider` implementations, OS-authenticated local identity extraction and validation (Windows named-pipe token/logon-session & Linux Unix-socket peer UID verification ports), and the read-only constrained Git inspector that executes Git plumbing commands with all extension and hook vectors scrubbed.
 ## Affected Surfaces
 
 - **Platform Filesystem (`crates/platform-fs`):**
@@ -16,6 +15,7 @@ Implement platform-specific handle-relative path confinement (Linux `openat2` an
   - Windows: Volume and `FILE_ID_INFO` verification, reparse point rejection (junctions, unhandled tags), parent handle verification for renames/deletes.
   - Linux: `openat2` resolution with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` where supported, descriptor-relative fallbacks.
   - Platform Keyring: Implementation of `KeyProvider` using Windows DPAPI / Credential Manager and Linux Secret Service / kernel keyring.
+  - OS-Authenticated Identity Provider: Platform identity verification port (`OsIdentityProvider`) extracting peer process tokens, logon sessions (Windows), and peer credentials / UID (Linux) to establish authentic caller identity.
 - **Git Inspector (`crates/git-engine/inspect`):**
   - Command wrapper invoking system `git` with stripped environment variables (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, sanitized `PATH`).
   - Strict command options disabling execution extension points: `--no-pager`, `-c core.fsmonitor=false`, `-c core.hooksPath=/dev/null`, `-c diff.external=`, `-c filter.*.clean=`, `-c filter.*.smudge=`, `-c filter.*.process=`.
@@ -43,6 +43,7 @@ Implement platform-specific handle-relative path confinement (Linux `openat2` an
 - [ ] AE8 verified: Path resolution rejects directory traversal (`../`), symlinks pointing outside workspace root, Windows junctions, and unsupported reparse points in Strong mode.
 - [ ] Windows capability probe identifies Windows 11 24H2+ local NTFS/ReFS as Strong Writable, and UNC/network/older Windows paths as Read-Only or Compatibility mode.
 - [ ] Platform `KeyProvider` securely retrieves, stores, and wraps project encryption keys via platform keyring APIs (DPAPI/Secret Service).
+- [ ] OS-authenticated local identity verification port accurately extracts and validates OS user credentials (peer UID on Linux, client token / logon session on Windows) and rejects unauthorized cross-user callers.
 - [ ] AE3 (Inspector subset): Adversarial repository test containing malicious `.git/hooks/`, `.gitattributes` filter drivers, external diff configurations, and credential helpers launches zero external processes during Git inspection.
 - [ ] Git inspector reliably reads HEAD commit hash, dirty tracked file status, non-ignored untracked files, and `.gitattributes` via structured NUL-delimited output.
 
