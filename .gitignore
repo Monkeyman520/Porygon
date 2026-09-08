@@ -1,0 +1,14 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# local test or dev logs
+logs/
+
+
+# codegraph
+.codegraph/
+
+# omp
+.omp/
