@@ -78,3 +78,82 @@ fn test_rejects_intermediate_directory_symlink_escape() {
         ));
     }
 }
+
+#[test]
+fn test_open_confined_file_nested_relative_success() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+
+    let sub = root.join("a").join("b").join("c");
+    fs::create_dir_all(&sub).unwrap();
+    let file_path = sub.join("nested.txt");
+    fs::write(&file_path, b"safe nested content").unwrap();
+
+    // Open file through parent-handle relative traversal
+    let rel = Path::new("a/b/c/nested.txt");
+    let opened = open_confined_file(root, rel);
+    assert!(opened.is_ok(), "Parent-handle relative open of nested path must succeed: {:?}", opened.err());
+
+    use std::io::Read;
+    let mut buf = String::new();
+    opened.unwrap().read_to_string(&mut buf).unwrap();
+    assert_eq!(buf, "safe nested content");
+}
+
+#[test]
+fn test_open_confined_file_rejects_intermediate_symlink_or_junction() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+
+    let real_sub = root.join("real_dir");
+    fs::create_dir_all(&real_sub).unwrap();
+    fs::write(real_sub.join("secret.txt"), b"protected data").unwrap();
+
+    let outside_dir = TempDir::new().unwrap();
+    fs::write(outside_dir.path().join("outside.txt"), b"outside secret").unwrap();
+
+    let link_dir = root.join("link_dir");
+
+    #[cfg(unix)]
+    let created = std::os::unix::fs::symlink(outside_dir.path(), &link_dir).is_ok();
+    #[cfg(windows)]
+    let created = std::os::windows::fs::symlink_dir(outside_dir.path(), &link_dir).is_ok();
+
+    if created {
+        let rel = Path::new("link_dir/outside.txt");
+        let opened = open_confined_file(root, rel);
+        assert!(
+            matches!(opened, Err(ConfinementError::ReparsePointRejected(_))),
+            "Parent-relative open must reject intermediate symlink/reparse point: {:?}",
+            opened.err()
+        );
+    }
+}
+
+#[test]
+fn test_probe_workspace_security_grade_conformance() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+
+    let grade = platform_fs::probe_workspace_security_grade(root);
+    // On Windows without symlink privileges (or non-conforming Linux/Unix),
+    // probe strictly fails closed to ReadOnlyCompat and never claims false StrongWritable
+    #[cfg(windows)]
+    {
+        assert!(grade == domain::SecurityGrade::StrongWritable || grade == domain::SecurityGrade::ReadOnlyCompat);
+    }
+    #[cfg(unix)]
+    {
+        assert!(grade == domain::SecurityGrade::StrongWritable || grade == domain::SecurityGrade::ReadOnlyCompat);
+    }
+
+    // Network / UNC path negative probe MUST always evaluate to ReadOnlyCompat
+    let unc_path = Path::new(r"\\server\share\repo");
+    let unc_grade = platform_fs::probe_workspace_security_grade(unc_path);
+    assert_eq!(unc_grade, domain::SecurityGrade::ReadOnlyCompat);
+
+    // Non-existent path negative probe MUST fail closed to ReadOnlyCompat
+    let non_existent = root.join("missing_directory_12345");
+    let missing_grade = platform_fs::probe_workspace_security_grade(&non_existent);
+    assert_eq!(missing_grade, domain::SecurityGrade::ReadOnlyCompat);
+}

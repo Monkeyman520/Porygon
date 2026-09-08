@@ -50,10 +50,10 @@ Deliver the foundational infrastructure (Phase 1 / Units U1–U4) for the Unifie
 
 ## Ticket Index
 
-| Ticket | File | Outcome |
-| --- | --- | --- |
-| T0001 | [T0001-foundation-domain-protocol-policy.md](./T0001-foundation-domain-protocol-policy.md) | Modular Cargo workspace, pure domain transitions, versioned protocol envelopes, and declarative policy kernel. |
-| T0002 | [T0002-durable-state-store-and-scheduler.md](./T0002-durable-state-store-and-scheduler.md) | Dedicated SQLite WAL writer actor, hash-chained audit events, client deduplication, worker fencing, and retry classifier. |
-| T0003 | [T0003-encrypted-content-store-and-quotas.md](./T0003-encrypted-content-store-and-quotas.md) | Encrypted project-keyed blob store, transactional quota reservations, recovery reserves, and cross-store commit protocol. |
-| T0004 | [T0004-platform-confinement-and-git-inspector.md](./T0004-platform-confinement-and-git-inspector.md) | Handle-relative path confinement (Windows/Linux), credential key provider, and hook-proof constrained Git inspector. |
-| T0005 | [T0005-project-registry-and-baseline-capture.md](./T0005-project-registry-and-baseline-capture.md) | Project/workspace registration with security grades, dirty tracked and untracked baseline capture. |
+| Ticket | File | Status | Outcome |
+| --- | --- | --- | --- |
+| T0001 | [T0001-foundation-domain-protocol-policy.md](./T0001-foundation-domain-protocol-policy.md) | **Done** | Modular Cargo workspace, pure domain transitions, versioned protocol envelopes, and declarative policy kernel. |
+| T0002 | [T0002-durable-state-store-and-scheduler.md](./T0002-durable-state-store-and-scheduler.md) | **Done** | Dedicated SQLite WAL writer actor, hash-chained audit events, client deduplication, worker fencing, and retry classifier. |
+| T0003 | [T0003-encrypted-content-store-and-quotas.md](./T0003-encrypted-content-store-and-quotas.md) | **Done** | Encrypted project-keyed blob store, transactional quota reservations, recovery reserves, and cross-store commit protocol. |
+| T0004 | [T0004-platform-confinement-and-git-inspector.md](./T0004-platform-confinement-and-git-inspector.md) | **In Progress** | Handle-relative path confinement (Linux openat2), capability probes, identity extraction, and Git inspector. |
+| T0005 | [T0005-project-registry-and-baseline-capture.md](./T0005-project-registry-and-baseline-capture.md) | **Done** | Project/workspace registration with security grades, SQLite baseline table persistence, and race detection. |

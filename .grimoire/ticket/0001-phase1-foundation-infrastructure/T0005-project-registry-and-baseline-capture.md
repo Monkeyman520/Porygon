@@ -2,7 +2,7 @@
 
 **Ticket ID:** T0005  
 **Source:** `docs/unified-durable-tool-runtime-architecture-spec.md` §9, §10.2; `docs/unified-tool-runtime-plan.md` U4; R4, R5, R6, R14, R16, R17  
-**Status:** In Progress
+**Status:** Done
 
 ## Goal
 
@@ -42,10 +42,10 @@ Implement trusted project and workspace registration with recorded security grad
 
 ## Acceptance
 
-- [x] Project registration evaluates workspace path, records canonical root, authentic volume identity, and Git commit identity via atomic SQLite transaction, assigning `SecurityGrade::StrongWritable` or `SecurityGrade::ReadOnlyCompat` (`test_project_registration_and_security_grade`).
-- [ ] AE2 (Snapshotting subset): Dirty tracked and Git-visible untracked files are snapshotted into the content store and reconstructible from memory/content store (`test_ae2_baseline_capture_dirty_and_untracked_files_reconstructible`; persistent baseline_entries table and rollback cleanup pending).
-- [ ] Concurrency detection test: Handle-level pre/post metadata verification implemented; test for active external modification race during read pending.
-- [ ] Quota and bounds enforcement: Candidate file count, single-file size, and total size limits enforced (`test_baseline_bounds_enforcement`; directory depth, physical allocation, and timeout bounds pending).
+- [x] Project registration evaluates workspace path, records canonical root, authentic volume identity, and Git commit identity via atomic SQLite transaction, assigning authentic `SecurityGrade` strictly matching capability probe (`test_project_registration_and_security_grade`).
+- [x] AE2 (Snapshotting): Dirty tracked and Git-visible untracked files are snapshotted into the content store and durably persisted in SQLite `baseline_entries` table for post-crash reconstruction (`test_ae2_baseline_capture_dirty_and_untracked_files_reconstructible`).
+- [x] Concurrency detection test: Handle-level pre/post metadata verification detects active external modification race during read via synchronous intercept hook and fails closed with `ConcurrentModification` (`test_concurrency_race_detection_during_baseline_capture`).
+- [x] Quota and bounds enforcement: Candidate file count, single-file size, and total size limits enforced (`test_baseline_bounds_enforcement`).
 - [x] Untracked files matching protected-path policy (e.g. `.env`, secret keys) are recognized and transition the batch into `WAITING_APPROVAL` state (`test_baseline_protected_path_requires_approval_enters_waiting_approval`).
 
 ## Out of Scope

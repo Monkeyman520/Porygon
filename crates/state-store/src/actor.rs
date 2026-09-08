@@ -112,6 +112,15 @@ pub enum DbCommand {
         changes: Vec<domain::ChangeBlob>,
         reply: Sender<Result<(), StateStoreError>>,
     },
+    CreateBatchWithBaseline {
+        batch_id: BatchId,
+        workspace_id: WorkspaceId,
+        project_id: ProjectId,
+        initial_state: BatchState,
+        base_commit_hash: Option<String>,
+        entries: Vec<(String, String, u64, bool, bool)>,
+        reply: Sender<Result<(), StateStoreError>>,
+    },
 }
 
 pub struct StateStoreWriter {
@@ -370,6 +379,29 @@ impl StateStoreWriter {
                 intent_id,
                 blobs,
                 changes,
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+    pub fn create_batch_with_baseline(
+        &self,
+        batch_id: BatchId,
+        workspace_id: WorkspaceId,
+        project_id: ProjectId,
+        initial_state: BatchState,
+        base_commit_hash: Option<String>,
+        entries: Vec<(String, String, u64, bool, bool)>,
+    ) -> Result<(), StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::CreateBatchWithBaseline {
+                batch_id,
+                workspace_id,
+                project_id,
+                initial_state,
+                base_commit_hash,
+                entries,
                 reply,
             })
             .map_err(|_| StateStoreError::ChannelClosed)?;
@@ -864,6 +896,61 @@ fn run_writer_loop(
                                 serde_json::to_string(&change.before_metadata).unwrap_or_default(),
                                 serde_json::to_string(&change.after_metadata).unwrap_or_default(),
                                 change.format_decision_source,
+                                now
+                            ],
+                        )?;
+                    }
+
+                    tx.commit()?;
+                    Ok(())
+                })();
+                let _ = reply.send(res);
+            }
+            DbCommand::CreateBatchWithBaseline {
+                batch_id,
+                workspace_id,
+                project_id,
+                initial_state,
+                base_commit_hash,
+                entries,
+                reply,
+            } => {
+                let res = (|| -> Result<(), StateStoreError> {
+                    let tx = conn.transaction()?;
+                    let now = OffsetDateTime::now_utc()
+                        .format(&Rfc3339)
+                        .unwrap_or_default();
+
+                    // 1. Atomically insert batch in its evaluated initial state (OPEN or WAITING_APPROVAL)
+                    tx.execute(
+                        "INSERT INTO batches (batch_id, workspace_id, project_id, state, base_commit_hash, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![
+                            batch_id.to_string(),
+                            workspace_id.to_string(),
+                            project_id.to_string(),
+                            initial_state.as_db_str(),
+                            base_commit_hash,
+                            now,
+                            now
+                        ],
+                    )?;
+
+                    // 2. Atomically insert all baseline entries in the exact same transaction
+                    for (rel_path, blob_digest, size_bytes, is_untracked, requires_approval) in entries {
+                        tx.execute(
+                            "INSERT INTO baseline_entries 
+                             (batch_id, project_id, workspace_id, relative_path, blob_digest, size_bytes, is_untracked, requires_approval, created_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                            params![
+                                batch_id.to_string(),
+                                project_id.to_string(),
+                                workspace_id.to_string(),
+                                rel_path,
+                                blob_digest,
+                                size_bytes,
+                                if is_untracked { 1 } else { 0 },
+                                if requires_approval { 1 } else { 0 },
                                 now
                             ],
                         )?;

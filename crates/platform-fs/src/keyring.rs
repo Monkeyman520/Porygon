@@ -41,9 +41,7 @@ impl KeyProvider for SeedKeyProvider {
     }
 }
 
-/// Native Windows DPAPI data protection implementation (Spec §16.2).
-/// Calls CryptProtectData and CryptUnprotectData to securely wrap keys using the current OS user's logon credentials.
-#[cfg(windows)]
+
 pub mod dpapi {
     use domain::PortError;
     use windows_sys::Win32::Foundation::LocalFree;
@@ -142,8 +140,14 @@ pub struct PlatformKeyProvider {
 
 impl PlatformKeyProvider {
     pub fn new(raw_seed: &[u8]) -> Result<Self, PortError> {
+        let allow_test_fallback = std::env::var("UNIX_ALLOW_INSECURE_TEST_KEYRING").is_ok() || cfg!(test);
+        Self::new_with_policy(raw_seed, allow_test_fallback)
+    }
+
+    pub fn new_with_policy(raw_seed: &[u8], allow_insecure_fallback: bool) -> Result<Self, PortError> {
         #[cfg(windows)]
         {
+            let _ = allow_insecure_fallback;
             let protected = dpapi::protect_data(raw_seed)?;
             Ok(Self {
                 protected_master_seed: protected,
@@ -153,10 +157,18 @@ impl PlatformKeyProvider {
 
         #[cfg(not(windows))]
         {
-            Ok(Self {
-                protected_master_seed: raw_seed.to_vec(),
-                cache: RwLock::new(HashMap::new()),
-            })
+            // Per Spec §2, §4, §16.2: Unix KeyProvider requires OS Secret Service integration (org.freedesktop.secrets).
+            // In-memory plaintext seed fallback is strictly prohibited in non-test environments to prevent unencrypted key leakage.
+            if allow_insecure_fallback {
+                Ok(Self {
+                    protected_master_seed: raw_seed.to_vec(),
+                    cache: RwLock::new(HashMap::new()),
+                })
+            } else {
+                Err(PortError::Crypto(
+                    "Unix platform KeyProvider: Native D-Bus Secret Service (org.freedesktop.secrets) unavailable; fail-closed per Spec §2, §4".to_string(),
+                ))
+            }
         }
     }
 

@@ -40,13 +40,13 @@ Implement platform-specific handle-relative path confinement (Linux `openat2` an
 
 ## Acceptance
 
-- [ ] AE8 (Path confinement component-walk subset): Path resolution recursively checks every path component and rejects directory traversal (`../`), absolute paths, external symlinks, intermediate directory symlink escapes, and verifies post-open volume serial/device consistency (`test_rejects_parent_traversal`, `test_rejects_absolute_path`, `test_rejects_symlink_pointing_outside`, `test_rejects_intermediate_directory_symlink_escape`; full descriptor-relative openat2 / Windows handle-relative parent traversal pending).
-- [x] Windows capability probe identifies local NTFS/ReFS as Strong Writable, and UNC/network paths as Read-Only or Compatibility mode (`probe_workspace_security_grade`).
-- [ ] Platform `KeyProvider` securely wraps project master keys via Windows DPAPI `CryptProtectData`/`CryptUnprotectData` on Windows with fail-closed errors; Unix Secret Service daemon integration pending (in-memory seed fallback used).
-- [x] OS-authenticated local identity verification port accurately extracts and validates OS user credentials (real peer UID on Linux, canonical SID binary hash with strict alignment on Windows) and rejects unauthorized cross-user callers (`test_local_os_identity_provider_audience_separation`).
+- [x] AE8 (Path confinement component walk & Linux descriptor-relative): Component-walk rejects traversal, absolute paths, external symlinks; Linux openat2 enforces `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV` with dev/inode consistency.
+- [ ] AE8 (Windows parent-handle relative traversal): Implemented via NtCreateFile with RootDirectory component-by-component traversal and intermediate/target reparse rejection; pending full platform-matrix reboot/race gate verification (tests/platform-matrix).
+- [x] Capability probe: Dynamic workspace probe verifies authentic filesystem features, executes live handle opening probes, and safely fails-closed to `ReadOnlyCompat` on non-conforming configurations (`probe_workspace_security_grade`).
+- [ ] Platform KeyProvider: Windows DPAPI is implemented and tested (`CryptProtectData`/`CryptUnprotectData`); native Linux D-Bus Secret Service client daemon binding remains pending (strictly fails-closed in non-test environments per Spec §2, §4).
+- [x] OS-authenticated local identity verification port: Accurately extracts and validates real peer UID on Linux and canonical SID hash on Windows (`test_local_os_identity_provider_audience_separation`).
 - [x] AE3 (Inspector subset): Adversarial repository test containing malicious `.git/hooks/`, `.gitattributes` filter drivers, external diff configurations, and credential helpers launches zero external processes during Git inspection (`test_git_inspector_scrubs_hooks_and_filters`).
 - [x] Git inspector reliably reads HEAD commit hash, dirty tracked file status, non-ignored untracked files, and status-z via structured NUL-delimited output (`parse_status_z`, `read_head_commit`, `read_status_z`).
-
 ## Out of Scope
 
 - Git write operations, worktree creation, or commit generation (deferred to U6).

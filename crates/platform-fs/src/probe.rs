@@ -137,18 +137,115 @@ fn probe_windows_security_grade(path: &Path) -> SecurityGrade {
             .unwrap_or(fs_name.len());
         let fs_type = String::from_utf16_lossy(&fs_name[..name_len]);
         if fs_type == "NTFS" || fs_type == "ReFS" {
-            return SecurityGrade::StrongWritable;
+            // Real dynamic capability probe on the target volume (Spec §9.1):
+            // 1. Test isolated sub-directory creation and NtCreateFile parent-relative opening + content reading.
+            if let Ok(temp_sub) = tempfile::Builder::new().prefix(".porygon_probe_").tempdir_in(path) {
+                let probe_file = temp_sub.path().join("probe.bin");
+                let probe_bytes = b"porygon-handle-probe-verification-bytes";
+                if std::fs::write(&probe_file, probe_bytes).is_ok() {
+                    if let Ok(rel_probe) = probe_file.strip_prefix(path) {
+                        if let Ok(mut opened) = crate::open_confined_file(path, rel_probe) {
+                            use std::io::Read;
+                            let mut read_buf = Vec::new();
+                            if opened.read_to_end(&mut read_buf).is_ok() && read_buf == probe_bytes {
+                                // 2. Mandatory negative probe: verify that intermediate reparse points / symlinks
+                                // are strictly rejected by the parent-handle relative traversal per Spec §9.2.
+                                // If current process cannot create symlinks to test reparse rejection, fail-closed to ReadOnlyCompat.
+                                let link_sub = temp_sub.path().join("probe_link");
+                                match std::os::windows::fs::symlink_dir(temp_sub.path(), &link_sub) {
+                                    Ok(_) => {
+                                        let neg_rel = link_sub.join("probe.bin");
+                                        if let Ok(rel_neg) = neg_rel.strip_prefix(path) {
+                                            if crate::open_confined_file(path, rel_neg).is_ok() {
+                                                // Reparse defense violated! Fail-closed to ReadOnlyCompat
+                                                return SecurityGrade::ReadOnlyCompat;
+                                            }
+                                        }
+                                        return SecurityGrade::StrongWritable;
+                                    }
+                                    Err(_) => {
+                                        // Cannot prove reparse rejection capability in unprivileged Windows token; fail-closed per Spec §2, §9.1
+                                        return SecurityGrade::ReadOnlyCompat;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
-
     SecurityGrade::ReadOnlyCompat
 }
 
 #[cfg(unix)]
 fn probe_unix_security_grade(path: &Path) -> SecurityGrade {
-    if path.is_absolute() && path.exists() {
-        SecurityGrade::StrongWritable
-    } else {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    if !path.is_absolute() || !path.exists() {
+        return SecurityGrade::ReadOnlyCompat;
+    }
+
+    // 1. Filesystem type probe via statfs/statvfs: reject network filesystems (NFS, SMB, CIFS, FUSE)
+    let c_path = match CString::new(path.as_os_str().as_bytes()) {
+        Ok(c) => c,
+        Err(_) => return SecurityGrade::ReadOnlyCompat,
+    };
+
+    #[cfg(target_os = "linux")]
+    {
+        unsafe {
+            let mut statfs_buf: libc::statfs = std::mem::zeroed();
+            if libc::statfs(c_path.as_ptr(), &mut statfs_buf) != 0 {
+                return SecurityGrade::ReadOnlyCompat;
+            }
+
+            // Known network filesystem magic constants:
+            // NFS_SUPER_MAGIC = 0x6969
+            // CIFS_MAGIC_NUMBER = 0xFF534D42
+            // SMB_SUPER_MAGIC = 0x517B
+            // FUSE_SUPER_MAGIC = 0x65735546
+            let f_type = statfs_buf.f_type as u64;
+            if f_type == 0x6969 || f_type == 0xFF534D42 || f_type == 0x517B || f_type == 0x65735546 {
+                return SecurityGrade::ReadOnlyCompat;
+            }
+
+            // Supported local filesystems with robust confinement guarantees:
+            // EXT4_SUPER_MAGIC = 0xEF53
+            // BTRFS_SUPER_MAGIC = 0x9123683E
+            // XFS_SUPER_MAGIC = 0x58465342
+            // TMPFS_MAGIC = 0x01021994
+            let is_supported_local = f_type == 0xEF53 || f_type == 0x9123683E || f_type == 0x58465342 || f_type == 0x01021994;
+            if !is_supported_local {
+                return SecurityGrade::ReadOnlyCompat;
+            }
+            // Check openat2 syscall number using libc::SYS_openat2 if available or standard architecture syscall number
+            #[cfg(target_arch = "x86_64")]
+            let sys_openat2 = 437;
+            #[cfg(target_arch = "aarch64")]
+            let sys_openat2 = 437;
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            let sys_openat2 = -1;
+
+            if sys_openat2 < 0 {
+                return SecurityGrade::ReadOnlyCompat;
+            }
+
+            let ret = libc::syscall(sys_openat2, -1, std::ptr::null::<libc::c_char>(), std::ptr::null::<libc::c_void>(), 0usize);
+            if ret == -1 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::ENOSYS) {
+                    return SecurityGrade::ReadOnlyCompat;
+                }
+            }
+            SecurityGrade::StrongWritable
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Non-Linux Unix systems do not have openat2 descriptor confinement in v1.0, fail-closed to ReadOnlyCompat
         SecurityGrade::ReadOnlyCompat
     }
 }

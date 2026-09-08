@@ -79,6 +79,8 @@ pub struct BaselineCaptureEngine {
     blob_store: Arc<BlobStore>,
     state_store: Arc<StateStoreWriter>,
     bounds: BaselineBounds,
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub read_intercept_hook: Option<Arc<dyn Fn(&Path) + Send + Sync>>,
 }
 
 impl BaselineCaptureEngine {
@@ -88,7 +90,15 @@ impl BaselineCaptureEngine {
             blob_store,
             state_store,
             bounds: BaselineBounds::default(),
+            #[cfg(any(test, feature = "test-hooks"))]
+            read_intercept_hook: None,
         }
+    }
+
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn with_read_intercept_hook(mut self, hook: Arc<dyn Fn(&Path) + Send + Sync>) -> Self {
+        self.read_intercept_hook = Some(hook);
+        self
     }
 
     pub fn with_bounds(mut self, bounds: BaselineBounds) -> Self {
@@ -187,6 +197,10 @@ impl BaselineCaptureEngine {
             use std::io::Read;
             let mut content = Vec::with_capacity(len_before as usize);
             file.read_to_end(&mut content)?;
+            #[cfg(any(test, feature = "test-hooks"))]
+            if let Some(hook) = &self.read_intercept_hook {
+                hook(workspace_root.join(&rel_path).as_path());
+            }
 
             // Post-read handle metadata verification to detect concurrent external modifications
             let meta_after = file.metadata()?;
@@ -216,25 +230,39 @@ impl BaselineCaptureEngine {
             );
         }
 
-        // Register batch in SQLite
-        self.state_store
-            .create_batch(
-                batch_id,
-                workspace_id,
-                project_id,
-                Some(base_commit.clone()),
-            )
-            .map_err(|e| BaselineError::Io(std::io::Error::other(e.to_string())))?;
-
-        // If sensitive untracked files are present, transition batch to WAITING_APPROVAL (Spec §10.2)
+        // Determine initial state: if sensitive untracked files are present, batch starts in WAITING_APPROVAL (Spec §10.2)
         let initial_state = if has_protected_paths {
-            self.state_store
-                .update_batch_state(batch_id, BatchState::WaitingApproval)
-                .map_err(|e| BaselineError::Io(std::io::Error::other(e.to_string())))?;
             BatchState::WaitingApproval
         } else {
             BatchState::Open
         };
+
+        // Persist all baseline file records and the batch entity in ONE ATOMIC SQLite transaction (Spec §10.2, AE2).
+        // Any SQLite failure aborts the entire transaction, leaving no partial SQLite batch record.
+        // Pre-written blobs remain unreferenced orphans in ContentStore and are safely reclaimed by reconciliation (Spec §16.3).
+        let db_entries: Vec<(String, String, u64, bool, bool)> = snapshot_entries
+            .values()
+            .map(|e| {
+                (
+                    e.relative_path.to_string_lossy().to_string(),
+                    e.digest.as_str().to_string(),
+                    e.size_bytes,
+                    e.is_untracked,
+                    e.requires_approval,
+                )
+            })
+            .collect();
+
+        self.state_store
+            .create_batch_with_baseline(
+                batch_id,
+                workspace_id,
+                project_id,
+                initial_state,
+                Some(base_commit.clone()),
+                db_entries,
+            )
+            .map_err(|e| BaselineError::Io(std::io::Error::other(e.to_string())))?;
 
         let snapshot = BaselineSnapshot {
             batch_id,

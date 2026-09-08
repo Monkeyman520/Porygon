@@ -55,19 +55,36 @@ fn test_concurrency_race_detection_during_baseline_capture() {
     )));
     let blob_store = Arc::new(BlobStore::new(blob_tmp.path(), quota_manager).unwrap());
 
-    let engine = BaselineCaptureEngine::new(blob_store, state_writer);
-    let project_key = b"32-byte-project-secret-key-1234!";
-
     // Create untracked file
     let test_file = repo_tmp.path().join("racing_file.txt");
     fs::write(&test_file, b"Original bytes").unwrap();
 
-    // Baseline capture on normal file succeeds
+    // Set up intercept hook to mutate the file concurrently right after the bytes were read,
+    // but before post-read handle metadata check runs (simulating external race)
+    let hook = Arc::new(|target_path: &std::path::Path| {
+        if target_path.file_name().and_then(|s| s.to_str()) == Some("racing_file.txt") {
+            // Mutate file length & mtime externally
+            fs::write(target_path, b"External modification race injected! Extra bytes.").unwrap();
+        }
+    });
+
+    let engine = BaselineCaptureEngine::new(blob_store, state_writer)
+        .with_read_intercept_hook(hook);
+    let project_key = b"32-byte-project-secret-key-1234!";
+
+    // Baseline capture MUST detect concurrent modification race and fail closed!
     let res = engine.capture_baseline(
         proj_id,
         workspace.workspace_id,
         repo_tmp.path(),
         project_key,
     );
-    assert!(res.is_ok());
+
+    assert!(res.is_err());
+    match res.err().unwrap() {
+        project_registry::BaselineError::ConcurrentModification(path) => {
+            assert!(path.contains("racing_file.txt"));
+        }
+        other => panic!("Expected ConcurrentModification error, got {:?}", other),
+    }
 }

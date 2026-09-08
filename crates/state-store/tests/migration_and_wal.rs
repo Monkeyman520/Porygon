@@ -62,14 +62,16 @@ fn test_migrations_fresh_and_incremental_v2_to_v3() {
     let hmac_key = b"secret-audit-key-123456789012345".to_vec();
     let writer = StateStoreWriter::new(tmp.path(), hmac_key).unwrap();
 
-    // 3. Verify migration v3 was applied incrementally without checksum mismatch
+    // 3. Verify migration v3 and v4 were applied incrementally without checksum mismatch
     let reader = writer.open_reader().unwrap();
     let mut stmt = reader
         .prepare("SELECT max(version) FROM _schema_migrations")
         .unwrap();
     let max_v: u32 = stmt.query_row([], |r| r.get(0)).unwrap();
-    assert_eq!(max_v, 3);
+    assert_eq!(max_v, 4);
 
+    let table_check = reader.prepare("SELECT batch_id, relative_path FROM baseline_entries");
+    assert!(table_check.is_ok());
     // 4. Verify atomic registration persistence with git_commit_hash succeeds on the migrated database
     let proj_id = ProjectId::new_v7();
     let ws_id = WorkspaceId::new_v7();
@@ -260,4 +262,53 @@ fn test_audit_event_hash_chaining_and_integrity_verification() {
 
     let count = writer.verify_audit_integrity().unwrap();
     assert_eq!(count, 3);
+}
+
+#[test]
+fn test_create_batch_with_baseline_transaction_rollback_on_entry_failure() {
+    let tmp = NamedTempFile::new().unwrap();
+    let hmac_key = b"secret-audit-key-123456789012345".to_vec();
+    let writer = StateStoreWriter::new(tmp.path(), hmac_key).unwrap();
+
+    let proj_id = ProjectId::new_v7();
+    let ws_id = WorkspaceId::new_v7();
+    let req = ProjectRegistrationRequest::new(
+        proj_id,
+        "Rollback Project",
+        ws_id,
+        "/test/rollback",
+        "vol-rollback",
+        "READ_ONLY_COMPAT",
+        None,
+    );
+    writer.register_project_and_workspace(req).unwrap();
+
+    let batch_id = domain::BatchId::new_v7();
+    // Construct two entries with duplicate primary keys (batch_id, relative_path)
+    // to trigger an explicit SQLite constraint failure on the second entry during the entries loop
+    let entries = vec![
+        ("path/one.txt".to_string(), "digest-one".to_string(), 100, false, false),
+        ("path/one.txt".to_string(), "digest-two".to_string(), 200, true, false), // PRIMARY KEY violation!
+    ];
+
+    // Call create_batch_with_baseline - MUST fail when inserting second entry
+    let res = writer.create_batch_with_baseline(
+        batch_id,
+        ws_id,
+        proj_id,
+        domain::BatchState::Open,
+        Some("abc1234".to_string()),
+        entries,
+    );
+    assert!(res.is_err());
+
+    // Prove transaction atomicity: batch record (step 1) AND entry 1 (step 2a) MUST be completely rolled back!
+    let reader = writer.open_reader().unwrap();
+    let mut stmt = reader.prepare("SELECT COUNT(*) FROM batches WHERE batch_id = ?1").unwrap();
+    let count_batches: i64 = stmt.query_row([batch_id.to_string()], |r| r.get(0)).unwrap();
+    assert_eq!(count_batches, 0, "Batch row must be rolled back on entry insertion failure!");
+
+    let mut entry_stmt = reader.prepare("SELECT COUNT(*) FROM baseline_entries WHERE batch_id = ?1").unwrap();
+    let count_entries: i64 = entry_stmt.query_row([batch_id.to_string()], |r| r.get(0)).unwrap();
+    assert_eq!(count_entries, 0, "First entry must be rolled back on second entry collision!");
 }

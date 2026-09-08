@@ -153,6 +153,26 @@ pub const MIGRATIONS: &[Migration] = &[
         ALTER TABLE workspaces ADD COLUMN git_commit_hash TEXT;
         "#,
     },
+    Migration {
+        version: 4,
+        name: "baseline_entries",
+        sql: r#"
+        CREATE TABLE IF NOT EXISTS baseline_entries (
+            batch_id TEXT NOT NULL REFERENCES batches(batch_id),
+            project_id TEXT NOT NULL REFERENCES projects(project_id),
+            workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+            relative_path TEXT NOT NULL,
+            blob_digest TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            is_untracked INTEGER NOT NULL,
+            requires_approval INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (batch_id, relative_path)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_baseline_entries_batch ON baseline_entries(batch_id);
+        "#,
+    },
 ];
 
 pub fn compute_checksum(sql: &str) -> String {

@@ -50,6 +50,23 @@ fn test_platform_key_provider_dpapi_or_native_keyring() {
 }
 
 #[test]
+fn test_platform_key_provider_unix_fail_closed_without_secret_service() {
+    #[cfg(not(windows))]
+    {
+        let raw_seed = b"production-attempt-seed-bytes";
+        // In production mode (allow_insecure_fallback = false), constructor strictly fails closed
+        let res = PlatformKeyProvider::new_with_policy(raw_seed, false);
+        assert!(res.is_err(), "Must fail-closed without Secret Service daemon");
+        match res.err().unwrap() {
+            domain::PortError::Crypto(msg) => {
+                assert!(msg.contains("Secret Service"));
+            }
+            other => panic!("Expected PortError::Crypto, got {:?}", other),
+        }
+    }
+}
+
+#[test]
 fn test_local_os_identity_provider_audience_separation() {
     let id_provider = LocalOsIdentityProvider;
     let my_real_identity =

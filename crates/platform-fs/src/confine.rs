@@ -85,19 +85,371 @@ pub fn open_confined_file(
     workspace_root: &Path,
     rel_path: &Path,
 ) -> Result<File, ConfinementError> {
+    // 1. Initial defensive path component walk
     let resolved = resolve_confined_path(workspace_root, rel_path)?;
-    let target_file = File::open(&resolved)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        open_confined_file_linux(workspace_root, rel_path, &resolved)
+    }
 
     #[cfg(windows)]
     {
-        verify_windows_volume_confinement(workspace_root, &target_file)?;
+        open_confined_file_windows(workspace_root, rel_path, &resolved)
     }
 
-    #[cfg(unix)]
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
-        verify_unix_dev_inode_confinement(workspace_root, &target_file)?;
+        Err(ConfinementError::VerificationFailed(
+            "Platform does not support OS-enforced descriptor/handle confinement; fail-closed per Spec §2".to_string()
+        ))
+    }
+}
+
+#[cfg(windows)]
+fn open_confined_file_windows(
+    workspace_root: &Path,
+    rel_path: &Path,
+    _resolved_path: &Path,
+) -> Result<File, ConfinementError> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::FromRawHandle;
+    use std::path::Component;
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FileIdInfo, GetFileInformationByHandleEx, OPEN_EXISTING,
+    };
+
+    // NT Native Definitions for handle-relative open
+    type NtCreateFileFn = unsafe extern "system" fn(
+        file_handle: *mut HANDLE,
+        desired_access: u32,
+        object_attributes: *const OBJECT_ATTRIBUTES,
+        io_status_block: *mut IO_STATUS_BLOCK,
+        allocation_size: *const i64,
+        file_attributes: u32,
+        share_access: u32,
+        create_disposition: u32,
+        create_options: u32,
+        ea_buffer: *const std::ffi::c_void,
+        ea_length: u32,
+    ) -> i32;
+
+    #[repr(C)]
+    struct OBJECT_ATTRIBUTES {
+        length: u32,
+        root_directory: HANDLE,
+        object_name: *const UNICODE_STRING,
+        attributes: u32,
+        security_descriptor: *const std::ffi::c_void,
+        security_quality_of_service: *const std::ffi::c_void,
     }
 
+    #[repr(C)]
+    struct IO_STATUS_BLOCK {
+        status: i32,
+        information: usize,
+    }
+
+    const OBJ_CASE_INSENSITIVE: u32 = 0x00000040;
+    const FILE_OPEN: u32 = 0x00000001;
+    const FILE_OPEN_REPARSE_POINT_OPT: u32 = 0x00200000;
+    const FILE_NON_DIRECTORY_FILE: u32 = 0x00000040;
+    const FILE_DIRECTORY_FILE: u32 = 0x00000001;
+    const SYNCHRONIZE: u32 = 0x00100000;
+    const FILE_GENERIC_READ_NT: u32 = 0x00120089 | SYNCHRONIZE;
+    const FILE_READ_ATTRIBUTES_NT: u32 = 0x00000080 | SYNCHRONIZE;
+    const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x00000020;
+    const FILE_SHARE_READ_NT: u32 = 0x00000001;
+    const FILE_SHARE_WRITE_NT: u32 = 0x00000002;
+
+    // Dynamically resolve NtCreateFile from ntdll.dll
+    let ntdll = unsafe {
+        windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(
+            windows_sys::w!("ntdll.dll"),
+        )
+    };
+    if ntdll.is_null() {
+        return Err(ConfinementError::VerificationFailed(
+            "Could not obtain ntdll.dll handle for NtCreateFile root-relative traversal; fail-closed per Spec §2".to_string(),
+        ));
+    }
+
+    let nt_create_file_addr = unsafe {
+        windows_sys::Win32::System::LibraryLoader::GetProcAddress(
+            ntdll,
+            b"NtCreateFile\0".as_ptr(),
+        )
+    };
+    let nt_create_file: NtCreateFileFn = match nt_create_file_addr {
+        Some(addr) => unsafe { std::mem::transmute(addr) },
+        None => {
+            return Err(ConfinementError::VerificationFailed(
+                "NtCreateFile symbol missing in ntdll; fail-closed per Spec §2".to_string(),
+            ));
+        }
+    };
+
+    // 1. Open the trusted root directory handle with FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+    let wide_root: Vec<u16> = OsStr::new(workspace_root.as_os_str())
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+
+    let root_handle = unsafe {
+        CreateFileW(
+            wide_root.as_ptr(),
+            0, // query metadata
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+
+    if root_handle == INVALID_HANDLE_VALUE {
+        return Err(ConfinementError::VerificationFailed(format!(
+            "Failed to open workspace root directory handle: os error {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    let _scoped_root = ScopedHandle(root_handle);
+
+    let mut root_info: FILE_ID_INFO = unsafe { std::mem::zeroed() };
+    let ok_root = unsafe {
+        GetFileInformationByHandleEx(
+            root_handle,
+            FileIdInfo,
+            &mut root_info as *mut _ as *mut _,
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if ok_root == 0 {
+        return Err(ConfinementError::VerificationFailed(format!(
+            "Failed to query root FILE_ID_INFO: os error {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+
+    // 2. Step component-by-component using NtCreateFile with OBJECT_ATTRIBUTES.RootDirectory pointing
+    // directly to parent handle, completely immune to path-redirection and intermediate reparse races (Spec §9.2, KTD6)
+    let mut current_parent = root_handle;
+    let mut handles_stack: Vec<ScopedHandle> = Vec::new();
+
+    let components: Vec<_> = rel_path.components().collect();
+    if components.is_empty() {
+        return Err(ConfinementError::NotFound("Empty relative path".to_string()));
+    }
+
+    for (idx, comp) in components.iter().enumerate() {
+        let name = match comp {
+            Component::Normal(n) => n,
+            _ => {
+                return Err(ConfinementError::PathEscape(format!(
+                    "Invalid component in relative path: {:?}",
+                    comp
+                )));
+            }
+        };
+
+        let is_last = idx == components.len() - 1;
+
+        let wide_name: Vec<u16> = OsStr::new(name)
+            .encode_wide()
+            .collect();
+
+        let uni_name = UNICODE_STRING {
+            Length: (wide_name.len() * 2) as u16,
+            MaximumLength: (wide_name.len() * 2) as u16,
+            Buffer: wide_name.as_ptr() as *mut _,
+        };
+
+        let obj_attrs = OBJECT_ATTRIBUTES {
+            length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+            root_directory: current_parent,
+            object_name: &uni_name,
+            attributes: OBJ_CASE_INSENSITIVE,
+            security_descriptor: std::ptr::null(),
+            security_quality_of_service: std::ptr::null(),
+        };
+
+        let mut io_status: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+        let mut child_handle: HANDLE = std::ptr::null_mut();
+
+        let desired_access = if is_last { FILE_GENERIC_READ_NT } else { FILE_READ_ATTRIBUTES_NT };
+        let create_options = if is_last {
+            FILE_OPEN_REPARSE_POINT_OPT | FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT
+        } else {
+            FILE_OPEN_REPARSE_POINT_OPT | FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT
+        };
+
+        let status = unsafe {
+            nt_create_file(
+                &mut child_handle,
+                desired_access,
+                &obj_attrs,
+                &mut io_status,
+                std::ptr::null(),
+                0,
+                FILE_SHARE_READ_NT | FILE_SHARE_WRITE_NT,
+                FILE_OPEN,
+                create_options,
+                std::ptr::null(),
+                0,
+            )
+        };
+
+        if status < 0 || child_handle.is_null() {
+            return Err(ConfinementError::VerificationFailed(format!(
+                "NtCreateFile parent-relative traversal failed for component '{}': NTSTATUS {:#X}",
+                name.to_string_lossy(),
+                status as u32
+            )));
+        }
+
+        // Verify child handle FILE_ID_INFO to confirm volume match
+        let mut child_info: FILE_ID_INFO = unsafe { std::mem::zeroed() };
+        let ok_child = unsafe {
+            GetFileInformationByHandleEx(
+                child_handle,
+                FileIdInfo,
+                &mut child_info as *mut _ as *mut _,
+                std::mem::size_of::<FILE_ID_INFO>() as u32,
+            )
+        };
+
+        if ok_child == 0 {
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(child_handle) };
+            return Err(ConfinementError::VerificationFailed(format!(
+                "Failed to query child FILE_ID_INFO for '{}': os error {}",
+                name.to_string_lossy(),
+                std::io::Error::last_os_error()
+            )));
+        }
+
+        if child_info.VolumeSerialNumber != root_info.VolumeSerialNumber {
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(child_handle) };
+            return Err(ConfinementError::VolumeMismatch(format!(
+                "Component '{}' volume {:X} does not match root volume {:X}",
+                name.to_string_lossy(),
+                child_info.VolumeSerialNumber,
+                root_info.VolumeSerialNumber
+            )));
+        }
+
+        // Check attributes: intermediate and final objects opened with FILE_OPEN_REPARSE_POINT_OPT must not be reparse points
+        use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+        let mut by_handle: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok_bh = unsafe { GetFileInformationByHandle(child_handle, &mut by_handle) };
+        if ok_bh != 0 && (by_handle.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(child_handle) };
+            return Err(ConfinementError::ReparsePointRejected(format!(
+                "Component '{}' is a reparse point (junction/symlink); rejected per Spec §9.2",
+                name.to_string_lossy()
+            )));
+        }
+
+        if is_last {
+            let target_file = unsafe { File::from_raw_handle(child_handle as _) };
+            return Ok(target_file);
+        } else {
+            current_parent = child_handle;
+            handles_stack.push(ScopedHandle(child_handle));
+        }
+    }
+
+    Err(ConfinementError::NotFound(rel_path.display().to_string()))
+}
+#[cfg(target_os = "linux")]
+fn open_confined_file_linux(
+    workspace_root: &Path,
+    rel_path: &Path,
+    _resolved_path: &Path,
+) -> Result<File, ConfinementError> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::FromRawFd;
+
+    // 1. Open workspace_root as directory file descriptor with O_PATH | O_DIRECTORY | O_CLOEXEC
+    let root_c = CString::new(workspace_root.as_os_str().as_bytes())
+        .map_err(|e| ConfinementError::VerificationFailed(e.to_string()))?;
+
+    let dir_fd = unsafe { libc::open(root_c.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+    if dir_fd < 0 {
+        return Err(ConfinementError::VerificationFailed(format!(
+            "Failed to open workspace root directory fd: os error {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+
+    struct FdGuard(libc::c_int);
+    impl Drop for FdGuard {
+        fn drop(&mut self) {
+            unsafe { libc::close(self.0) };
+        }
+    }
+    let _guard = FdGuard(dir_fd);
+
+    // 2. Open file descriptor using openat2 with RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS
+    let rel_c = CString::new(rel_path.as_os_str().as_bytes())
+        .map_err(|e| ConfinementError::VerificationFailed(e.to_string()))?;
+
+    #[repr(C)]
+    struct OpenHow {
+        flags: u64,
+        mode: u64,
+        resolve: u64,
+    }
+
+    const RESOLVE_NO_XDEV: u64 = 0x01;
+    const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
+    const RESOLVE_NO_SYMLINKS: u64 = 0x04;
+    const RESOLVE_BENEATH: u64 = 0x08;
+
+    let how = OpenHow {
+        flags: (libc::O_RDONLY | libc::O_CLOEXEC) as u64,
+        mode: 0,
+        resolve: RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV | RESOLVE_NO_SYMLINKS,
+    };
+
+    #[cfg(target_arch = "x86_64")]
+    let sys_openat2 = 437;
+    #[cfg(target_arch = "aarch64")]
+    let sys_openat2 = 437;
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    let sys_openat2 = -1;
+
+    if sys_openat2 < 0 {
+        return Err(ConfinementError::VerificationFailed(
+            "openat2 syscall unsupported on this architecture; fail-closed per Spec §2".to_string(),
+        ));
+    }
+
+    let file_fd = unsafe {
+        libc::syscall(
+            sys_openat2,
+            dir_fd,
+            rel_c.as_ptr(),
+            &how as *const _ as *const libc::c_void,
+            std::mem::size_of::<OpenHow>(),
+        )
+    };
+
+    if file_fd < 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(ConfinementError::VerificationFailed(format!(
+            "openat2 descriptor confinement failed for '{}': os error {}",
+            rel_path.display(),
+            err
+        )));
+    }
+
+    let target_file = unsafe { File::from_raw_fd(file_fd as libc::c_int) };
+    verify_unix_dev_inode_confinement(workspace_root, &target_file)?;
     Ok(target_file)
 }
 
