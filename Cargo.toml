@@ -12,6 +12,7 @@ members = [
     "crates/project-registry",
     "crates/workspace-engine",
     "crates/text-policy",
+    "crates/command-runner",
     "crates/application",
 ]
 

@@ -110,6 +110,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "command-runner"
+version = "0.1.0"
+dependencies = [
+ "domain",
+ "hex",
+ "platform-fs",
+ "protocol",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "time",
+ "uuid",
+ "windows-sys",
+]
+
+[[package]]
 name = "content-store"
 version = "0.1.0"
 dependencies = [
