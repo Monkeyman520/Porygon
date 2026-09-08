@@ -11,9 +11,9 @@ protocol = { path = "../protocol" }
 policy = { path = "../policy" }
 state-store = { path = "../state-store" }
 content-store = { path = "../content-store" }
-platform-fs = { path = "../platform-fs" }
 git-engine = { path = "../git-engine" }
 project-registry = { path = "../project-registry" }
+text-policy = { path = "../text-policy" }
 rusqlite.workspace = true
 thiserror.workspace = true
 serde.workspace = true

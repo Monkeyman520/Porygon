@@ -11,6 +11,7 @@ members = [
     "crates/git-engine",
     "crates/project-registry",
     "crates/workspace-engine",
+    "crates/text-policy",
     "crates/application",
 ]
 

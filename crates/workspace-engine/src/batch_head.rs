@@ -16,6 +16,7 @@ pub struct BatchHeadCommitter {
     blob_store: Arc<BlobStore>,
     state_store: Arc<StateStoreWriter>,
     encryption_key: Vec<u8>,
+    text_policy: Option<Arc<text_policy::TextPolicyEngine>>,
 }
 
 impl BatchHeadCommitter {
@@ -28,7 +29,13 @@ impl BatchHeadCommitter {
             blob_store,
             state_store,
             encryption_key,
+            text_policy: None,
         }
+    }
+
+    pub fn with_text_policy(mut self, text_policy: Arc<text_policy::TextPolicyEngine>) -> Self {
+        self.text_policy = Some(text_policy);
+        self
     }
 
     /// Reads a file from the virtual filesystem overlay, returning its version token and payload.
@@ -138,18 +145,26 @@ impl BatchHeadCommitter {
                     if existing_entry.is_some() {
                         return Err(VfsError::FileAlreadyExists(norm_path));
                     }
+                    let (effective_bytes, format_source) = if let Some(ref policy) = self.text_policy {
+                        let dec = policy.resolve(&norm_path, content, None)?;
+                        let bytes = policy.apply_format(&dec, content, true)?;
+                        (bytes, Some(dec.eol_source.as_str().to_string()))
+                    } else {
+                        (content.clone(), None)
+                    };
+
                     let m = mode.unwrap_or(0o644);
                     let after_meta = FileMetadata {
                         mode: m,
                         is_symlink: false,
                         symlink_target: None,
-                        size_bytes: content.len() as u64,
+                        size_bytes: effective_bytes.len() as u64,
                     };
 
                     let (_after_env, after_digest) = EncryptedEnvelope::encrypt(
                         &self.encryption_key,
                         vfs.project_id(),
-                        content,
+                        &effective_bytes,
                         "file",
                     )?;
 
@@ -171,7 +186,7 @@ impl BatchHeadCommitter {
                         patch_blob: None,
                         before_metadata: None,
                         after_metadata: Some(after_meta),
-                        format_decision_source: None,
+                        format_decision_source: format_source,
                         created_at: OffsetDateTime::now_utc(),
                     };
 
@@ -179,7 +194,7 @@ impl BatchHeadCommitter {
                         change,
                         key: self.encryption_key.clone(),
                         before_bytes: None,
-                        after_bytes: Some(content.clone()),
+                        after_bytes: Some(effective_bytes.clone()),
                         patch_bytes: None,
                     });
 
@@ -188,7 +203,7 @@ impl BatchHeadCommitter {
                         FileVfsEntry {
                             relative_path: norm_path,
                             blob_digest: after_digest,
-                            size_bytes: content.len() as u64,
+                            size_bytes: effective_bytes.len() as u64,
                             mode: m,
                             is_symlink: false,
                             symlink_target: None,
@@ -203,18 +218,27 @@ impl BatchHeadCommitter {
                     let _entry = existing_entry
                         .as_ref()
                         .ok_or_else(|| VfsError::FileNotFound(norm_path.clone()))?;
+
+                    let (effective_bytes, format_source) = if let Some(ref policy) = self.text_policy {
+                        let dec = policy.resolve(&norm_path, content, before_bytes.as_deref())?;
+                        let bytes = policy.apply_format(&dec, content, true)?;
+                        (bytes, Some(dec.eol_source.as_str().to_string()))
+                    } else {
+                        (content.clone(), None)
+                    };
+
                     let m = before_metadata.as_ref().map(|bm| bm.mode).unwrap_or(0o644);
                     let after_meta = FileMetadata {
                         mode: m,
                         is_symlink: false,
                         symlink_target: None,
-                        size_bytes: content.len() as u64,
+                        size_bytes: effective_bytes.len() as u64,
                     };
 
                     let (_after_env, after_digest) = EncryptedEnvelope::encrypt(
                         &self.encryption_key,
                         vfs.project_id(),
-                        content,
+                        &effective_bytes,
                         "file",
                     )?;
 
@@ -236,7 +260,7 @@ impl BatchHeadCommitter {
                         patch_blob: None,
                         before_metadata,
                         after_metadata: Some(after_meta),
-                        format_decision_source: None,
+                        format_decision_source: format_source,
                         created_at: OffsetDateTime::now_utc(),
                     };
 
@@ -244,7 +268,7 @@ impl BatchHeadCommitter {
                         change,
                         key: self.encryption_key.clone(),
                         before_bytes,
-                        after_bytes: Some(content.clone()),
+                        after_bytes: Some(effective_bytes.clone()),
                         patch_bytes: None,
                     });
 
@@ -253,7 +277,7 @@ impl BatchHeadCommitter {
                         FileVfsEntry {
                             relative_path: norm_path,
                             blob_digest: after_digest,
-                            size_bytes: content.len() as u64,
+                            size_bytes: effective_bytes.len() as u64,
                             mode: m,
                             is_symlink: false,
                             symlink_target: None,
@@ -263,7 +287,6 @@ impl BatchHeadCommitter {
                         },
                     );
                 }
-
                 WriteAction::Patch {
                     search_content,
                     replacement,
@@ -284,7 +307,6 @@ impl BatchHeadCommitter {
                             path: norm_path.clone(),
                         });
                     }
-
                     while let Some(found_idx) = current_bytes[pos..]
                         .windows(search_len)
                         .position(|w| w == search_content.as_slice())
@@ -317,18 +339,26 @@ impl BatchHeadCommitter {
                     new_bytes.extend_from_slice(replacement);
                     new_bytes.extend_from_slice(&current_bytes[match_idx + search_len..]);
 
+                    let (effective_bytes, format_source) = if let Some(ref policy) = self.text_policy {
+                        let dec = policy.resolve(&norm_path, &new_bytes, before_bytes.as_deref())?;
+                        let bytes = policy.apply_format(&dec, &new_bytes, false)?;
+                        (bytes, Some(dec.eol_source.as_str().to_string()))
+                    } else {
+                        (new_bytes, None)
+                    };
+
                     let m = before_metadata.as_ref().map(|bm| bm.mode).unwrap_or(0o644);
                     let after_meta = FileMetadata {
                         mode: m,
                         is_symlink: false,
                         symlink_target: None,
-                        size_bytes: new_bytes.len() as u64,
+                        size_bytes: effective_bytes.len() as u64,
                     };
 
                     let (_after_env, after_digest) = EncryptedEnvelope::encrypt(
                         &self.encryption_key,
                         vfs.project_id(),
-                        &new_bytes,
+                        &effective_bytes,
                         "file",
                     )?;
 
@@ -364,15 +394,14 @@ impl BatchHeadCommitter {
                         patch_blob: Some(patch_digest),
                         before_metadata,
                         after_metadata: Some(after_meta),
-                        format_decision_source: None,
+                        format_decision_source: format_source,
                         created_at: OffsetDateTime::now_utc(),
                     };
-
                     prepared_mutations.push(PreparedMutation {
                         change,
                         key: self.encryption_key.clone(),
                         before_bytes,
-                        after_bytes: Some(new_bytes.clone()),
+                        after_bytes: Some(effective_bytes.clone()),
                         patch_bytes: Some(patch_payload),
                     });
 
@@ -381,7 +410,7 @@ impl BatchHeadCommitter {
                         FileVfsEntry {
                             relative_path: norm_path,
                             blob_digest: after_digest,
-                            size_bytes: new_bytes.len() as u64,
+                            size_bytes: effective_bytes.len() as u64,
                             mode: m,
                             is_symlink: false,
                             symlink_target: None,
@@ -391,7 +420,6 @@ impl BatchHeadCommitter {
                         },
                     );
                 }
-
                 WriteAction::Delete => {
                     let _entry = existing_entry
                         .as_ref()

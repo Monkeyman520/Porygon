@@ -35,6 +35,8 @@ pub enum VfsError {
     BlobStore(#[from] content_store::BlobStoreError),
     #[error("Envelope encryption/decryption error: {0}")]
     Envelope(#[from] content_store::EnvelopeError),
+    #[error("Text policy resolution error: {0}")]
+    TextPolicy(#[from] text_policy::PolicyResolutionError),
     #[error("SQLite query error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 }
