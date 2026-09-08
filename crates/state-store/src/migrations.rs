@@ -27,10 +27,11 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "initial_schema",
-    sql: r#"
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial_schema",
+        sql: r#"
         CREATE TABLE IF NOT EXISTS _schema_migrations (
             version INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
@@ -97,7 +98,55 @@ pub const MIGRATIONS: &[Migration] = &[Migration {
         CREATE INDEX IF NOT EXISTS idx_operations_state ON operations(state);
         CREATE INDEX IF NOT EXISTS idx_audit_events_seq ON audit_events(sequence);
         "#,
-}];
+    },
+    Migration {
+        version: 2,
+        name: "blob_references_and_change_blobs",
+        sql: r#"
+        CREATE TABLE IF NOT EXISTS blobs (
+            blob_digest TEXT NOT NULL,
+            project_id TEXT NOT NULL REFERENCES projects(project_id),
+            size_bytes INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (project_id, blob_digest)
+        );
+
+        CREATE TABLE IF NOT EXISTS mutation_intents (
+            intent_id TEXT PRIMARY KEY,
+            batch_id TEXT NOT NULL REFERENCES batches(batch_id),
+            operation_id TEXT NOT NULL REFERENCES operations(operation_id),
+            state TEXT NOT NULL CHECK (state IN ('PREPARING', 'COMMITTED', 'ABORTED')),
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS change_blobs (
+            change_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id),
+            workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+            batch_id TEXT NOT NULL REFERENCES batches(batch_id),
+            operation_id TEXT NOT NULL REFERENCES operations(operation_id),
+            sequence INTEGER NOT NULL,
+            change_type TEXT NOT NULL,
+            original_path TEXT NOT NULL,
+            resolved_path TEXT NOT NULL,
+            project_relative_path TEXT NOT NULL,
+            before_blob TEXT,
+            after_blob TEXT,
+            patch_blob TEXT,
+            before_metadata_json TEXT,
+            after_metadata_json TEXT,
+            format_decision_source TEXT,
+            created_at TEXT NOT NULL,
+            CONSTRAINT uq_batch_sequence UNIQUE (batch_id, sequence)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_change_blobs_batch ON change_blobs(batch_id);
+        CREATE INDEX IF NOT EXISTS idx_mutation_intents_batch ON mutation_intents(batch_id);
+        "#,
+    },
+];
 
 pub fn compute_checksum(sql: &str) -> String {
     let mut hasher = Sha256::new();

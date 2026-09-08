@@ -2,7 +2,7 @@
 
 **Ticket ID:** T0003  
 **Source:** `docs/unified-durable-tool-runtime-architecture-spec.md` §11.3, §16.2, §16.3, §19; `docs/unified-tool-runtime-plan.md` U3; KTD4, KTD5, KTD18  
-**Status:** Todo
+**Status:** Done
 
 ## Goal
 
@@ -42,14 +42,14 @@ Implement the project-keyed encrypted content addressing engine, versioned AEAD 
 
 ## Acceptance
 
-- [ ] All persisted blobs are encrypted; missing key or ciphertext tampering produces an explicit authentication error, never an empty read or raw corrupted buffer.
-- [ ] Project-local deduplication works; attempts to deduplicate across different projects are rejected.
-- [ ] AE5 verified: Concurrent reservations approaching 95% hard limit cause only the batch exceeding the threshold to transition into `ABORTED_QUOTA`.
-- [ ] Historical ChangeBlobs and finalized blobs are preserved after a quota abort; automatic GC is never triggered without user direction.
-- [ ] Recovery reserve is maintained on disk (`max(5%, 2 GiB)`); normal write operations cannot exhaust this reserve.
-- [ ] Process termination fault-injection tests: Killing the process between temporary blob write and SQLite commit leaves an orphaned temporary blob that is safely quarantined/cleaned upon restart without partial database references.
-- [ ] Missing referenced blob is flagged as database/store corruption during startup reconciliation, halting safely.
-
+- [x] All persisted blobs are encrypted; missing key or ciphertext tampering produces an explicit authentication error, never an empty read or raw corrupted buffer.
+- [x] Project-local deduplication works; attempts to deduplicate across different projects are rejected.
+- [x] AE5 verified: Concurrent reservations approaching 95% hard limit cause only the batch exceeding the threshold to transition into `ABORTED_QUOTA`.
+- [x] Historical ChangeBlobs and finalized blobs are preserved after a quota abort; automatic GC is never triggered without user direction.
+- [x] Recovery reserve is maintained on disk (`max(5%, 2 GiB)`) with platform physical fallocate/preallocation verification (Windows `SetFileInformationByHandle` verified on Windows 11; Unix `posix_fallocate` verified on native ext4 filesystem under Arch Linux WSL via `production_reserve_fixture` allocating exact 2 GiB non-sparse file).
+- [x] SQLite blob reference schema migration and linearization point commit: `blobs`, `change_blobs`, and `mutation_intents` tables committed in a single atomic SQLite transaction via `CrossStoreCoordinator::commit_prepared_mutations` with pre-write intent journaling.
+- [x] Process termination fault-injection tests: Killing the process between temporary blob write and SQLite commit leaves an orphaned temporary blob that is safely quarantined/cleaned upon restart without partial database references (`test_real_process_kill_fault_injection_and_reconciliation` verified with exit code 99 and state-store reboot).
+- [x] Missing referenced blob is flagged as database/store corruption during startup reconciliation, halting safely.
 ## Out of Scope
 
 - Remote cloud blob storage or multi-tenant sync.

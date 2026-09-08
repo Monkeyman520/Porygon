@@ -88,6 +88,25 @@ pub enum DbCommand {
     VerifyAuditIntegrity {
         reply: Sender<Result<u64, StateStoreError>>,
     },
+    RecordBlobReference {
+        project_id: ProjectId,
+        digest: String,
+        size_bytes: u64,
+        reply: Sender<Result<(), StateStoreError>>,
+    },
+    RecordMutationIntent {
+        intent_id: String,
+        batch_id: BatchId,
+        operation_id: OperationId,
+        payload_json: String,
+        reply: Sender<Result<(), StateStoreError>>,
+    },
+    CommitLinearizedBatch {
+        intent_id: Option<String>,
+        blobs: Vec<(ProjectId, String, u64)>,
+        changes: Vec<domain::ChangeBlob>,
+        reply: Sender<Result<(), StateStoreError>>,
+    },
 }
 
 pub struct StateStoreWriter {
@@ -276,8 +295,64 @@ impl StateStoreWriter {
             .map_err(|_| StateStoreError::ChannelClosed)?;
         rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
     }
-}
 
+    pub fn record_blob_reference(
+        &self,
+        project_id: ProjectId,
+        digest: &domain::BlobDigest,
+        size_bytes: u64,
+    ) -> Result<(), StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::RecordBlobReference {
+                project_id,
+                digest: digest.as_str().to_string(),
+                size_bytes,
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    pub fn record_mutation_intent(
+        &self,
+        intent_id: impl Into<String>,
+        batch_id: BatchId,
+        operation_id: OperationId,
+        payload_json: impl Into<String>,
+    ) -> Result<(), StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::RecordMutationIntent {
+                intent_id: intent_id.into(),
+                batch_id,
+                operation_id,
+                payload_json: payload_json.into(),
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Commits all blob references and ChangeBlobs in a single atomic SQLite transaction, updating intent to COMMITTED (KTD4).
+    pub fn commit_linearized_batch(
+        &self,
+        intent_id: Option<String>,
+        blobs: Vec<(ProjectId, String, u64)>,
+        changes: Vec<domain::ChangeBlob>,
+    ) -> Result<(), StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::CommitLinearizedBatch {
+                intent_id,
+                blobs,
+                changes,
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+}
 fn run_writer_loop(db_path: PathBuf, rx: Receiver<DbCommand>, hmac_key: Vec<u8>) {
     let mut conn =
         Connection::open(&db_path).expect("Failed to open SQLite database in actor thread");
@@ -608,7 +683,6 @@ fn run_writer_loop(db_path: PathBuf, rx: Receiver<DbCommand>, hmac_key: Vec<u8>)
                         if prev_hash != expected_prev {
                             return Err(StateStoreError::AuditIntegrityViolation { sequence: seq });
                         }
-
                         let expected_hash = compute_event_hash(
                             &hmac_key,
                             &prev_hash,
@@ -625,6 +699,107 @@ fn run_writer_loop(db_path: PathBuf, rx: Receiver<DbCommand>, hmac_key: Vec<u8>)
                     }
 
                     Ok(count)
+                })();
+                let _ = reply.send(res);
+            }
+            DbCommand::RecordBlobReference {
+                project_id,
+                digest,
+                size_bytes,
+                reply,
+            } => {
+                let now = OffsetDateTime::now_utc()
+                    .format(&Rfc3339)
+                    .unwrap_or_default();
+                let res = conn
+                    .execute(
+                        "INSERT OR IGNORE INTO blobs (blob_digest, project_id, size_bytes, created_at)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![digest, project_id.to_string(), size_bytes, now],
+                    )
+                    .map(|_| ())
+                    .map_err(StateStoreError::from);
+                let _ = reply.send(res);
+            }
+            DbCommand::RecordMutationIntent {
+                intent_id,
+                batch_id,
+                operation_id,
+                payload_json,
+                reply,
+            } => {
+                let now = OffsetDateTime::now_utc()
+                    .format(&Rfc3339)
+                    .unwrap_or_default();
+                let res = conn
+                    .execute(
+                        "INSERT INTO mutation_intents (intent_id, batch_id, operation_id, state, payload_json, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, 'PREPARING', ?4, ?5, ?6)",
+                        params![intent_id, batch_id.to_string(), operation_id.to_string(), payload_json, now, now],
+                    )
+                    .map(|_| ())
+                    .map_err(StateStoreError::from);
+                let _ = reply.send(res);
+            }
+            DbCommand::CommitLinearizedBatch {
+                intent_id,
+                blobs,
+                changes,
+                reply,
+            } => {
+                let res = (|| -> Result<(), StateStoreError> {
+                    let tx = conn.transaction()?;
+                    let now = OffsetDateTime::now_utc()
+                        .format(&Rfc3339)
+                        .unwrap_or_default();
+
+                    if let Some(id) = &intent_id {
+                        tx.execute(
+                            "UPDATE mutation_intents SET state = 'COMMITTED', updated_at = ?1 WHERE intent_id = ?2",
+                            params![now, id],
+                        )?;
+                    }
+
+                    for (project_id, digest, size_bytes) in blobs {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO blobs (blob_digest, project_id, size_bytes, created_at)
+                             VALUES (?1, ?2, ?3, ?4)",
+                            params![digest, project_id.to_string(), size_bytes, now],
+                        )?;
+                    }
+
+                    for change in changes {
+                        tx.execute(
+                            "INSERT INTO change_blobs (
+                                change_id, project_id, workspace_id, batch_id, operation_id, sequence,
+                                change_type, original_path, resolved_path, project_relative_path,
+                                before_blob, after_blob, patch_blob, before_metadata_json, after_metadata_json,
+                                format_decision_source, created_at
+                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                            params![
+                                change.change_id.to_string(),
+                                change.project_id.to_string(),
+                                change.workspace_id.to_string(),
+                                change.batch_id.to_string(),
+                                change.operation_id.to_string(),
+                                change.sequence,
+                                format!("{:?}", change.change_type),
+                                change.original_path.to_string_lossy().to_string(),
+                                change.resolved_path.to_string_lossy().to_string(),
+                                change.project_relative_path.to_string_lossy().to_string(),
+                                change.before_blob.map(|b| b.as_str().to_string()),
+                                change.after_blob.map(|b| b.as_str().to_string()),
+                                change.patch_blob.map(|b| b.as_str().to_string()),
+                                serde_json::to_string(&change.before_metadata).unwrap_or_default(),
+                                serde_json::to_string(&change.after_metadata).unwrap_or_default(),
+                                change.format_decision_source,
+                                now
+                            ],
+                        )?;
+                    }
+
+                    tx.commit()?;
+                    Ok(())
                 })();
                 let _ = reply.send(res);
             }
