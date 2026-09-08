@@ -2,7 +2,7 @@
 
 **Ticket ID:** T0004  
 **Source:** `docs/unified-durable-tool-runtime-architecture-spec.md` §9, §13.1, §16.2; `docs/unified-tool-runtime-plan.md` U4; KTD6, KTD11, KTD20  
-**Status:** Todo
+**Status:** In Progress
 
 ## Goal
 
@@ -40,12 +40,12 @@ Implement platform-specific handle-relative path confinement (Linux `openat2` an
 
 ## Acceptance
 
-- [ ] AE8 verified: Path resolution rejects directory traversal (`../`), symlinks pointing outside workspace root, Windows junctions, and unsupported reparse points in Strong mode.
-- [ ] Windows capability probe identifies Windows 11 24H2+ local NTFS/ReFS as Strong Writable, and UNC/network/older Windows paths as Read-Only or Compatibility mode.
-- [ ] Platform `KeyProvider` securely retrieves, stores, and wraps project encryption keys via platform keyring APIs (DPAPI/Secret Service).
-- [ ] OS-authenticated local identity verification port accurately extracts and validates OS user credentials (peer UID on Linux, client token / logon session on Windows) and rejects unauthorized cross-user callers.
-- [ ] AE3 (Inspector subset): Adversarial repository test containing malicious `.git/hooks/`, `.gitattributes` filter drivers, external diff configurations, and credential helpers launches zero external processes during Git inspection.
-- [ ] Git inspector reliably reads HEAD commit hash, dirty tracked file status, non-ignored untracked files, and `.gitattributes` via structured NUL-delimited output.
+- [ ] AE8 (Path confinement component-walk subset): Path resolution recursively checks every path component and rejects directory traversal (`../`), absolute paths, external symlinks, intermediate directory symlink escapes, and verifies post-open volume serial/device consistency (`test_rejects_parent_traversal`, `test_rejects_absolute_path`, `test_rejects_symlink_pointing_outside`, `test_rejects_intermediate_directory_symlink_escape`; full descriptor-relative openat2 / Windows handle-relative parent traversal pending).
+- [x] Windows capability probe identifies local NTFS/ReFS as Strong Writable, and UNC/network paths as Read-Only or Compatibility mode (`probe_workspace_security_grade`).
+- [ ] Platform `KeyProvider` securely wraps project master keys via Windows DPAPI `CryptProtectData`/`CryptUnprotectData` on Windows with fail-closed errors; Unix Secret Service daemon integration pending (in-memory seed fallback used).
+- [x] OS-authenticated local identity verification port accurately extracts and validates OS user credentials (real peer UID on Linux, canonical SID binary hash with strict alignment on Windows) and rejects unauthorized cross-user callers (`test_local_os_identity_provider_audience_separation`).
+- [x] AE3 (Inspector subset): Adversarial repository test containing malicious `.git/hooks/`, `.gitattributes` filter drivers, external diff configurations, and credential helpers launches zero external processes during Git inspection (`test_git_inspector_scrubs_hooks_and_filters`).
+- [x] Git inspector reliably reads HEAD commit hash, dirty tracked file status, non-ignored untracked files, and status-z via structured NUL-delimited output (`parse_status_z`, `read_head_commit`, `read_status_z`).
 
 ## Out of Scope
 

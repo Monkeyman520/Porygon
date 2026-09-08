@@ -277,6 +277,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "git-engine"
+version = "0.1.0"
+dependencies = [
+ "domain",
+ "platform-fs",
+ "protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -425,6 +438,24 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "platform-fs"
+version = "0.1.0"
+dependencies = [
+ "domain",
+ "hex",
+ "libc",
+ "parking_lot",
+ "policy",
+ "protocol",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "windows-sys",
+]
 
 [[package]]
 name = "policy"

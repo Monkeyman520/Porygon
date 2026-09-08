@@ -7,6 +7,8 @@ members = [
     "crates/state-store",
     "crates/scheduler",
     "crates/content-store",
+    "crates/platform-fs",
+    "crates/git-engine",
     "crates/application",
 ]
 
