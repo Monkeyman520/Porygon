@@ -12,3 +12,6 @@ logs/
 
 # omp
 .omp/
+
+# build
+target/
