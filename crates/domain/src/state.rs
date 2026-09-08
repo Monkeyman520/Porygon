@@ -37,28 +37,27 @@ impl OperationState {
 
     /// Transitions to the target state if valid according to the normative state diagram.
     pub fn transition_to(&self, target: Self) -> Result<Self, IllegalTransitionError> {
-        let valid = match (self, target) {
-            (Self::Received, Self::Validated) => true,
-            (Self::Validated, Self::WaitingApproval) => true,
-            (Self::Validated, Self::Queued) => true,
-            (Self::WaitingApproval, Self::Queued) => true,
-            (Self::Queued, Self::Claimed) => true,
-            (Self::Queued, Self::Cancelled) => true,
-            (Self::Claimed, Self::Running) => true,
-            (Self::Running, Self::Verifying) => true,
-            (Self::Running, Self::Succeeded) => true,
-            (Self::Running, Self::Failed) => true,
-            (Self::Running, Self::CancelRequested) => true,
-            (Self::CancelRequested, Self::Verifying) => true,
-            (Self::Verifying, Self::Succeeded) => true,
-            (Self::Verifying, Self::Failed) => true,
-            (Self::Verifying, Self::Unknown) => true,
-            (Self::Unknown, Self::RecoveryRequired) => true,
-            (Self::RecoveryRequired, Self::Succeeded) => true,
-            (Self::RecoveryRequired, Self::Failed) => true,
-            // Invalid transition
-            _ => false,
-        };
+        let valid = matches!(
+            (self, target),
+            (Self::Received, Self::Validated)
+                | (Self::Validated, Self::WaitingApproval)
+                | (Self::Validated, Self::Queued)
+                | (Self::WaitingApproval, Self::Queued)
+                | (Self::Queued, Self::Claimed)
+                | (Self::Queued, Self::Cancelled)
+                | (Self::Claimed, Self::Running)
+                | (Self::Running, Self::Verifying)
+                | (Self::Running, Self::Succeeded)
+                | (Self::Running, Self::Failed)
+                | (Self::Running, Self::CancelRequested)
+                | (Self::CancelRequested, Self::Verifying)
+                | (Self::Verifying, Self::Succeeded)
+                | (Self::Verifying, Self::Failed)
+                | (Self::Verifying, Self::Unknown)
+                | (Self::Unknown, Self::RecoveryRequired)
+                | (Self::RecoveryRequired, Self::Succeeded)
+                | (Self::RecoveryRequired, Self::Failed)
+        );
 
         if valid {
             Ok(target)
@@ -90,6 +89,23 @@ pub enum BatchState {
 }
 
 impl BatchState {
+    /// Canonical database string representation matching SQLite CHECK constraints (Spec §10.1).
+    pub const fn as_db_str(&self) -> &'static str {
+        match self {
+            Self::Open => "OPEN",
+            Self::Preparing => "PREPARING",
+            Self::Sealed => "SEALED",
+            Self::Validating => "VALIDATING",
+            Self::WaitingApproval => "WAITING_APPROVAL",
+            Self::Publishing => "PUBLISHING",
+            Self::Published => "PUBLISHED",
+            Self::AbortingQuota => "ABORTING_QUOTA",
+            Self::AbortedQuota => "ABORTED_QUOTA",
+            Self::Conflicted => "CONFLICTED",
+            Self::RecoveryRequired => "RECOVERY_REQUIRED",
+        }
+    }
+
     /// Returns true if this batch state is terminal.
     pub fn is_terminal(&self) -> bool {
         matches!(
@@ -100,28 +116,25 @@ impl BatchState {
 
     /// Transitions to the target state if valid according to the normative state diagram.
     pub fn transition_to(&self, target: Self) -> Result<Self, IllegalTransitionError> {
-        let valid = match (self, target) {
-            (Self::Open, Self::Preparing) => true,
-            (Self::Preparing, Self::Open) => true,
-            (Self::Preparing, Self::Sealed) => true,
-            (Self::Sealed, Self::Validating) => true,
-            (Self::Validating, Self::WaitingApproval) => true,
-            (Self::WaitingApproval, Self::Publishing) => true,
-            (Self::Publishing, Self::Published) => true,
-            // Quota abort paths
-            (Self::Open, Self::AbortingQuota) => true,
-            (Self::Preparing, Self::AbortingQuota) => true,
-            (Self::Validating, Self::AbortingQuota) => true,
-            (Self::Sealed, Self::AbortingQuota) => true,
-            (Self::WaitingApproval, Self::AbortingQuota) => true,
-            (Self::AbortingQuota, Self::AbortedQuota) => true,
-            // Conflict paths
-            (Self::Sealed, Self::Conflicted) => true,
-            (Self::WaitingApproval, Self::Conflicted) => true,
-            // Recovery path
-            (Self::Publishing, Self::RecoveryRequired) => true,
-            _ => false,
-        };
+        let valid = matches!(
+            (self, target),
+            (Self::Open, Self::Preparing)
+                | (Self::Preparing, Self::Open)
+                | (Self::Preparing, Self::Sealed)
+                | (Self::Sealed, Self::Validating)
+                | (Self::Validating, Self::WaitingApproval)
+                | (Self::WaitingApproval, Self::Publishing)
+                | (Self::Publishing, Self::Published)
+                | (Self::Open, Self::AbortingQuota)
+                | (Self::Preparing, Self::AbortingQuota)
+                | (Self::Validating, Self::AbortingQuota)
+                | (Self::Sealed, Self::AbortingQuota)
+                | (Self::WaitingApproval, Self::AbortingQuota)
+                | (Self::AbortingQuota, Self::AbortedQuota)
+                | (Self::Sealed, Self::Conflicted)
+                | (Self::WaitingApproval, Self::Conflicted)
+                | (Self::Publishing, Self::RecoveryRequired)
+        );
 
         if valid {
             Ok(target)

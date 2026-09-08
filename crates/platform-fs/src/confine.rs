@@ -10,6 +10,8 @@ pub enum ConfinementError {
     ReparsePointRejected(String),
     #[error("Volume or file ID mismatch: {0}")]
     VolumeMismatch(String),
+    #[error("Security failure: could not obtain verified handle information: {0}")]
+    VerificationFailed(String),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("Path not found: {0}")]
@@ -100,29 +102,78 @@ pub fn open_confined_file(
 }
 
 #[cfg(windows)]
+struct ScopedHandle(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for ScopedHandle {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+
+#[cfg(windows)]
 fn verify_windows_volume_confinement(
     workspace_root: &Path,
     opened_file: &File,
 ) -> Result<(), ConfinementError> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FileIdInfo, GetFileInformationByHandleEx, OPEN_EXISTING,
     };
 
-    let root_file = File::open(workspace_root)?;
-    let root_handle = root_file.as_raw_handle();
     let target_handle = opened_file.as_raw_handle();
+
+    // Open directory handle with FILE_FLAG_BACKUP_SEMANTICS
+    let wide_root: Vec<u16> = OsStr::new(workspace_root.as_os_str())
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+
+    let raw_handle = unsafe {
+        CreateFileW(
+            wide_root.as_ptr(),
+            0, // metadata query
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+
+    if raw_handle == INVALID_HANDLE_VALUE {
+        return Err(ConfinementError::VerificationFailed(format!(
+            "Failed to open workspace root handle for confinement verification: os error {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+
+    let _scoped_root = ScopedHandle(raw_handle);
 
     unsafe {
         let mut root_info: FILE_ID_INFO = std::mem::zeroed();
         let mut target_info: FILE_ID_INFO = std::mem::zeroed();
 
         let ok_root = GetFileInformationByHandleEx(
-            root_handle as _,
+            raw_handle,
             FileIdInfo,
             &mut root_info as *mut _ as *mut _,
             std::mem::size_of::<FILE_ID_INFO>() as u32,
         );
+
+        if ok_root == 0 {
+            return Err(ConfinementError::VerificationFailed(format!(
+                "Failed to query root FILE_ID_INFO: os error {}",
+                std::io::Error::last_os_error()
+            )));
+        }
 
         let ok_target = GetFileInformationByHandleEx(
             target_handle as _,
@@ -131,14 +182,19 @@ fn verify_windows_volume_confinement(
             std::mem::size_of::<FILE_ID_INFO>() as u32,
         );
 
-        if ok_root != 0 && ok_target != 0 {
-            // VolumeSerialNumber must match exactly to prevent cross-volume reparse escape
-            if root_info.VolumeSerialNumber != target_info.VolumeSerialNumber {
-                return Err(ConfinementError::VolumeMismatch(format!(
-                    "Target file volume serial {:X} does not match workspace root volume serial {:X}",
-                    target_info.VolumeSerialNumber, root_info.VolumeSerialNumber
-                )));
-            }
+        if ok_target == 0 {
+            return Err(ConfinementError::VerificationFailed(format!(
+                "Failed to query target FILE_ID_INFO: os error {}",
+                std::io::Error::last_os_error()
+            )));
+        }
+
+        // VolumeSerialNumber must match exactly to prevent cross-volume reparse escape
+        if root_info.VolumeSerialNumber != target_info.VolumeSerialNumber {
+            return Err(ConfinementError::VolumeMismatch(format!(
+                "Target file volume serial {:X} does not match workspace root volume serial {:X}",
+                target_info.VolumeSerialNumber, root_info.VolumeSerialNumber
+            )));
         }
     }
 

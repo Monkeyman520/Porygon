@@ -2,8 +2,98 @@ use domain::{
     BatchId, BatchState, ClaimGeneration, ClientRequestId, OperationId, OperationState, ProjectId,
     WorkspaceId,
 };
-use state_store::{AdmissionRequest, StateStoreError, StateStoreWriter};
+use rusqlite::Connection;
+use state_store::migrations::{MIGRATIONS, compute_checksum};
+use state_store::{
+    AdmissionRequest, ProjectRegistrationRequest, StateStoreError, StateStoreWriter,
+};
 use tempfile::NamedTempFile;
+
+#[test]
+fn test_migrations_fresh_and_incremental_v2_to_v3() {
+    let tmp = NamedTempFile::new().unwrap();
+
+    // 1. Manually apply up to migration 2 on a raw SQLite connection to simulate a pre-existing v2 database
+    {
+        let conn = Connection::open(tmp.path()).unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;",
+        )
+        .unwrap();
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS _schema_migrations (
+                version INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                checksum TEXT NOT NULL,
+                applied_at TEXT NOT NULL
+            )",
+            [],
+        )
+        .unwrap();
+
+        for m in MIGRATIONS.iter().filter(|m| m.version <= 2) {
+            let checksum = compute_checksum(m.sql);
+            conn.execute_batch(m.sql).unwrap();
+            let now = time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default();
+            conn.execute(
+                "INSERT INTO _schema_migrations (version, name, checksum, applied_at) VALUES (?1, ?2, ?3, ?4)",
+                (&m.version, &m.name, &checksum, &now),
+            )
+            .unwrap();
+        }
+
+        // Verify version 2 is recorded and column git_commit_hash does NOT exist yet
+        let mut stmt = conn
+            .prepare("SELECT max(version) FROM _schema_migrations")
+            .unwrap();
+        let max_v: u32 = stmt.query_row([], |r| r.get(0)).unwrap();
+        assert_eq!(max_v, 2);
+
+        let col_check = conn.prepare("SELECT git_commit_hash FROM workspaces");
+        assert!(col_check.is_err()); // Column doesn't exist yet!
+    }
+
+    // 2. Now open with StateStoreWriter: this triggers apply_migrations incrementally upgrading v2 -> v3
+    let hmac_key = b"secret-audit-key-123456789012345".to_vec();
+    let writer = StateStoreWriter::new(tmp.path(), hmac_key).unwrap();
+
+    // 3. Verify migration v3 was applied incrementally without checksum mismatch
+    let reader = writer.open_reader().unwrap();
+    let mut stmt = reader
+        .prepare("SELECT max(version) FROM _schema_migrations")
+        .unwrap();
+    let max_v: u32 = stmt.query_row([], |r| r.get(0)).unwrap();
+    assert_eq!(max_v, 3);
+
+    // 4. Verify atomic registration persistence with git_commit_hash succeeds on the migrated database
+    let proj_id = ProjectId::new_v7();
+    let ws_id = WorkspaceId::new_v7();
+    let git_sha = "a1b2c3d4e5f60123456789abcdef0123456789ab".to_string();
+
+    let req = ProjectRegistrationRequest::new(
+        proj_id,
+        "Migrated Project",
+        ws_id,
+        "/migrated/path",
+        "vol-1234",
+        "STRONG_WRITABLE",
+        Some(git_sha.clone()),
+    );
+    writer.register_project_and_workspace(req).unwrap();
+
+    let mut stmt = reader
+        .prepare("SELECT git_commit_hash FROM workspaces WHERE workspace_id = ?1")
+        .unwrap();
+    let stored_sha: String = stmt
+        .query_row(rusqlite::params![ws_id.to_string()], |r| r.get(0))
+        .unwrap();
+    assert_eq!(stored_sha, git_sha);
+}
 
 #[test]
 fn test_migrations_and_initial_setup() {

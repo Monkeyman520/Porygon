@@ -2,7 +2,7 @@
 
 **Ticket ID:** T0005  
 **Source:** `docs/unified-durable-tool-runtime-architecture-spec.md` §9, §10.2; `docs/unified-tool-runtime-plan.md` U4; R4, R5, R6, R14, R16, R17  
-**Status:** Todo
+**Status:** In Progress
 
 ## Goal
 
@@ -42,11 +42,11 @@ Implement trusted project and workspace registration with recorded security grad
 
 ## Acceptance
 
-- [ ] Project registration evaluates workspace path, records canonical root, volume identity, Git commit identity, and assigns `SecurityGrade::StrongWritable` or `SecurityGrade::ReadOnlyCompat`.
-- [ ] AE2 verified: When a batch is created on a dirty working tree with untracked files, all dirty tracked and Git-visible untracked files are snapshotted into the content store. Even if files on disk are subsequently modified or deleted, the baseline snapshot remains reconstructible with exact original bytes.
-- [ ] Concurrency detection test: If an external process modifies a file while the baseline scanner is reading it (detected via pre/post file identity and timestamp checks), baseline capture fails closed and aborts batch creation.
-- [ ] Quota enforcement: If baseline capture exceeds allocated quota or scan bounds (depth, count, or size limits), batch creation is safely aborted with no dangling unreferenced state.
-- [ ] Untracked files matching protected-path policy (e.g. `.env`, secret keys) are recognized and require approval before batch enters `OPEN`.
+- [x] Project registration evaluates workspace path, records canonical root, authentic volume identity, and Git commit identity via atomic SQLite transaction, assigning `SecurityGrade::StrongWritable` or `SecurityGrade::ReadOnlyCompat` (`test_project_registration_and_security_grade`).
+- [ ] AE2 (Snapshotting subset): Dirty tracked and Git-visible untracked files are snapshotted into the content store and reconstructible from memory/content store (`test_ae2_baseline_capture_dirty_and_untracked_files_reconstructible`; persistent baseline_entries table and rollback cleanup pending).
+- [ ] Concurrency detection test: Handle-level pre/post metadata verification implemented; test for active external modification race during read pending.
+- [ ] Quota and bounds enforcement: Candidate file count, single-file size, and total size limits enforced (`test_baseline_bounds_enforcement`; directory depth, physical allocation, and timeout bounds pending).
+- [x] Untracked files matching protected-path policy (e.g. `.env`, secret keys) are recognized and transition the batch into `WAITING_APPROVAL` state (`test_baseline_protected_path_requires_approval_enters_waiting_approval`).
 
 ## Out of Scope
 

@@ -4,7 +4,6 @@ pub mod actor;
 pub mod audit;
 pub mod migrations;
 pub mod schema;
-
 pub use schema::*;
 
 pub use actor::*;

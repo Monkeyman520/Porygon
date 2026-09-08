@@ -9,7 +9,8 @@ pub fn probe_workspace_security_grade(path: &Path) -> SecurityGrade {
     let path_str = path.to_string_lossy();
 
     // Check for network/UNC path
-    if path_str.starts_with(r"\\") || path_str.starts_with("//") {
+    if (path_str.starts_with(r"\\") || path_str.starts_with("//")) && !path_str.starts_with(r"\\?\")
+    {
         return SecurityGrade::ReadOnlyCompat;
     }
 
@@ -29,17 +30,90 @@ pub fn probe_workspace_security_grade(path: &Path) -> SecurityGrade {
     }
 }
 
+/// Obtains the authentic hardware/filesystem volume identity string (Spec §9).
+pub fn probe_volume_identity(path: &Path) -> std::io::Result<String> {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FILE_SHARE_READ,
+            FILE_SHARE_WRITE, FileIdInfo, GetFileInformationByHandleEx, OPEN_EXISTING,
+        };
+
+        let wide_path: Vec<u16> = OsStr::new(path.as_os_str())
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+
+        let handle = unsafe {
+            CreateFileW(
+                wide_path.as_ptr(),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                std::ptr::null_mut(),
+            )
+        };
+
+        if handle != INVALID_HANDLE_VALUE {
+            unsafe {
+                let mut info: FILE_ID_INFO = std::mem::zeroed();
+                let ok = GetFileInformationByHandleEx(
+                    handle,
+                    FileIdInfo,
+                    &mut info as *mut _ as *mut _,
+                    std::mem::size_of::<FILE_ID_INFO>() as u32,
+                );
+                CloseHandle(handle);
+
+                if ok != 0 {
+                    return Ok(format!("vol-{:016X}", info.VolumeSerialNumber));
+                }
+            }
+        }
+
+        Err(std::io::Error::last_os_error())
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path)?;
+        Ok(format!("dev-{}", meta.dev()))
+    }
+
+    #[cfg(not(any(windows, unix)))]
+    {
+        Ok("vol-default".to_string())
+    }
+}
+
 #[cfg(windows)]
 fn probe_windows_security_grade(path: &Path) -> SecurityGrade {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
 
-    // Verify local volume
-    let root = match path.components().next() {
-        Some(c) => format!("{}/", c.as_os_str().to_string_lossy()),
-        None => return SecurityGrade::ReadOnlyCompat,
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let path_str = canonical.to_string_lossy();
+
+    // Parse root volume e.g. "C:\"
+    let root = if let Some(trimmed) = path_str.strip_prefix(r"\\?\") {
+        if let Some(colon) = trimmed.find(':') {
+            format!("{}:\\", &trimmed[..colon])
+        } else {
+            return SecurityGrade::ReadOnlyCompat;
+        }
+    } else if let Some(colon) = path_str.find(':') {
+        format!("{}:\\", &path_str[..colon])
+    } else {
+        return SecurityGrade::ReadOnlyCompat;
     };
+
     let root_wide: Vec<u16> = OsStr::new(&root).encode_wide().chain(Some(0)).collect();
 
     let mut fs_name = [0u16; 256];

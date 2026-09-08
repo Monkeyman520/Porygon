@@ -9,6 +9,7 @@ members = [
     "crates/content-store",
     "crates/platform-fs",
     "crates/git-engine",
+    "crates/project-registry",
     "crates/application",
 ]
 

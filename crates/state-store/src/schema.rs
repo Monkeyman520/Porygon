@@ -45,3 +45,37 @@ impl AdmissionRequest {
         self
     }
 }
+
+/// Strongly-typed registration request payload for atomic project & workspace persistence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRegistrationRequest {
+    pub project_id: ProjectId,
+    pub project_name: String,
+    pub workspace_id: WorkspaceId,
+    pub canonical_root: String,
+    pub volume_id: String,
+    pub security_grade: String,
+    pub git_commit: Option<String>,
+}
+
+impl ProjectRegistrationRequest {
+    pub fn new(
+        project_id: ProjectId,
+        project_name: impl Into<String>,
+        workspace_id: WorkspaceId,
+        canonical_root: impl Into<String>,
+        volume_id: impl Into<String>,
+        security_grade: impl Into<String>,
+        git_commit: Option<String>,
+    ) -> Self {
+        Self {
+            project_id,
+            project_name: project_name.into(),
+            workspace_id,
+            canonical_root: canonical_root.into(),
+            volume_id: volume_id.into(),
+            security_grade: security_grade.into(),
+            git_commit,
+        }
+    }
+}

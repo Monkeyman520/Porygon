@@ -1,0 +1,25 @@
+[package]
+name = "project-registry"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+protocol = { path = "../protocol" }
+policy = { path = "../policy" }
+state-store = { path = "../state-store" }
+content-store = { path = "../content-store" }
+platform-fs = { path = "../platform-fs" }
+git-engine = { path = "../git-engine" }
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+uuid.workspace = true
+parking_lot.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+tempfile = "3.12"

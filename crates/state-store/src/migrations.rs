@@ -146,6 +146,13 @@ pub const MIGRATIONS: &[Migration] = &[
         CREATE INDEX IF NOT EXISTS idx_mutation_intents_batch ON mutation_intents(batch_id);
         "#,
     },
+    Migration {
+        version: 3,
+        name: "workspaces_git_commit_hash",
+        sql: r#"
+        ALTER TABLE workspaces ADD COLUMN git_commit_hash TEXT;
+        "#,
+    },
 ];
 
 pub fn compute_checksum(sql: &str) -> String {
@@ -177,6 +184,7 @@ pub fn apply_migrations(conn: &mut Connection) -> Result<(), MigrationError> {
         stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?
     };
+
     let max_applied = applied.last().map(|(v, _)| *v).unwrap_or(0);
     let max_supported = MIGRATIONS.last().map(|m| m.version).unwrap_or(0);
 

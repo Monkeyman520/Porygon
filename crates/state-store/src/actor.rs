@@ -1,5 +1,6 @@
 use crate::audit::{GENESIS_HASH, compute_event_hash};
 use crate::migrations::apply_migrations;
+use crate::schema::ProjectRegistrationRequest;
 use domain::{
     AuditEventId, BatchId, BatchState, ClaimGeneration, OperationId, OperationState, ProjectId,
     WorkspaceId,
@@ -47,6 +48,10 @@ pub enum DbCommand {
         canonical_root: String,
         volume_id: String,
         security_grade: String,
+        reply: Sender<Result<(), StateStoreError>>,
+    },
+    RegisterProjectAndWorkspace {
+        request: ProjectRegistrationRequest,
         reply: Sender<Result<(), StateStoreError>>,
     },
     CreateBatch {
@@ -119,14 +124,20 @@ impl StateStoreWriter {
     pub fn new(path: impl AsRef<Path>, hmac_key: Vec<u8>) -> Result<Self, StateStoreError> {
         let db_path = path.as_ref().to_path_buf();
         let (tx, rx) = channel::<DbCommand>();
+        let (init_tx, init_rx) = channel::<Result<(), StateStoreError>>();
 
         let thread_db_path = db_path.clone();
         let worker_thread = thread::Builder::new()
             .name("sqlite-writer-actor".to_string())
             .spawn(move || {
-                run_writer_loop(thread_db_path, rx, hmac_key);
+                run_writer_loop(thread_db_path, rx, hmac_key, init_tx);
             })
             .expect("Failed to spawn SQLite writer thread");
+
+        // Synchronously wait for initialization and migration verification to complete
+        init_rx
+            .recv()
+            .map_err(|_| StateStoreError::ChannelClosed)??;
 
         Ok(Self {
             sender: tx,
@@ -179,6 +190,18 @@ impl StateStoreWriter {
                 security_grade: security_grade.into(),
                 reply,
             })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Atomically registers a project and its workspace in one SQLite transaction (Spec §9, Plan U4).
+    pub fn register_project_and_workspace(
+        &self,
+        request: ProjectRegistrationRequest,
+    ) -> Result<(), StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::RegisterProjectAndWorkspace { request, reply })
             .map_err(|_| StateStoreError::ChannelClosed)?;
         rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
     }
@@ -353,10 +376,28 @@ impl StateStoreWriter {
         rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
     }
 }
-fn run_writer_loop(db_path: PathBuf, rx: Receiver<DbCommand>, hmac_key: Vec<u8>) {
-    let mut conn =
-        Connection::open(&db_path).expect("Failed to open SQLite database in actor thread");
-    apply_migrations(&mut conn).expect("Failed to apply initial migrations");
+
+fn run_writer_loop(
+    db_path: PathBuf,
+    rx: Receiver<DbCommand>,
+    hmac_key: Vec<u8>,
+    init_tx: Sender<Result<(), StateStoreError>>,
+) {
+    let mut conn = match Connection::open(&db_path) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = init_tx.send(Err(StateStoreError::Sqlite(e)));
+            return;
+        }
+    };
+
+    if let Err(e) = apply_migrations(&mut conn) {
+        let _ = init_tx.send(Err(StateStoreError::Migration(e)));
+        return;
+    }
+
+    // Handshake initialization success before accepting actor commands
+    let _ = init_tx.send(Ok(()));
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
@@ -405,6 +446,37 @@ fn run_writer_loop(db_path: PathBuf, rx: Receiver<DbCommand>, hmac_key: Vec<u8>)
                     .map_err(StateStoreError::from);
                 let _ = reply.send(res);
             }
+            DbCommand::RegisterProjectAndWorkspace { request, reply } => {
+                let res = (|| -> Result<(), StateStoreError> {
+                    let tx = conn.transaction()?;
+                    let now = OffsetDateTime::now_utc()
+                        .format(&Rfc3339)
+                        .unwrap_or_default();
+
+                    tx.execute(
+                        "INSERT INTO projects (project_id, name, created_at) VALUES (?1, ?2, ?3)",
+                        params![request.project_id.to_string(), request.project_name, now],
+                    )?;
+
+                    tx.execute(
+                        "INSERT INTO workspaces (workspace_id, project_id, canonical_root, volume_id, security_grade, git_commit_hash, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![
+                            request.workspace_id.to_string(),
+                            request.project_id.to_string(),
+                            request.canonical_root,
+                            request.volume_id,
+                            request.security_grade,
+                            request.git_commit,
+                            now
+                        ],
+                    )?;
+
+                    tx.commit()?;
+                    Ok(())
+                })();
+                let _ = reply.send(res);
+            }
             DbCommand::CreateBatch {
                 batch_id,
                 workspace_id,
@@ -440,11 +512,10 @@ fn run_writer_loop(db_path: PathBuf, rx: Receiver<DbCommand>, hmac_key: Vec<u8>)
                 let now = OffsetDateTime::now_utc()
                     .format(&Rfc3339)
                     .unwrap_or_default();
-                let state_str = format!("{new_state:?}");
                 let res = conn
                     .execute(
                         "UPDATE batches SET state = ?1, updated_at = ?2 WHERE batch_id = ?3",
-                        params![state_str.to_uppercase(), now, batch_id.to_string()],
+                        params![new_state.as_db_str(), now, batch_id.to_string()],
                     )
                     .map(|_| ())
                     .map_err(StateStoreError::from);
