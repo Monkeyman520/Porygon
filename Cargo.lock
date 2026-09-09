@@ -197,6 +197,7 @@ dependencies = [
  "policy",
  "protocol",
  "publisher",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

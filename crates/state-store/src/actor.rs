@@ -710,8 +710,7 @@ fn run_writer_loop(
                     let now = OffsetDateTime::now_utc()
                         .format(&Rfc3339)
                         .unwrap_or_default();
-                    let state_str = format!("{new_state:?}").to_uppercase();
-
+                    let state_str = new_state.as_db_str();
                     conn.execute(
                         "UPDATE operations SET state = ?1, result_json = ?2, error_json = ?3, updated_at = ?4
                          WHERE operation_id = ?5 AND claim_generation = ?6",

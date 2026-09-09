@@ -30,6 +30,25 @@ pub enum OperationState {
 }
 
 impl OperationState {
+    /// Canonical database string representation matching SQLite CHECK constraints (Spec §8).
+    pub const fn as_db_str(&self) -> &'static str {
+        match self {
+            Self::Received => "RECEIVED",
+            Self::Validated => "VALIDATED",
+            Self::WaitingApproval => "WAITING_APPROVAL",
+            Self::Queued => "QUEUED",
+            Self::Claimed => "CLAIMED",
+            Self::Running => "RUNNING",
+            Self::Verifying => "VERIFYING",
+            Self::Succeeded => "SUCCEEDED",
+            Self::Failed => "FAILED",
+            Self::CancelRequested => "CANCEL_REQUESTED",
+            Self::Cancelled => "CANCELLED",
+            Self::Unknown => "UNKNOWN",
+            Self::RecoveryRequired => "RECOVERY_REQUIRED",
+        }
+    }
+
     /// Returns true if this state is terminal (no further transitions permitted).
     pub fn is_terminal(&self) -> bool {
         matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
@@ -46,7 +65,10 @@ impl OperationState {
                 | (Self::Queued, Self::Claimed)
                 | (Self::Queued, Self::Cancelled)
                 | (Self::Claimed, Self::Running)
+                | (Self::Claimed, Self::RecoveryRequired)
+                | (Self::Claimed, Self::Failed)
                 | (Self::Running, Self::Verifying)
+                | (Self::Running, Self::RecoveryRequired)
                 | (Self::Running, Self::Succeeded)
                 | (Self::Running, Self::Failed)
                 | (Self::Running, Self::CancelRequested)
