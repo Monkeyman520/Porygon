@@ -1,0 +1,28 @@
+[package]
+name = "control-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+protocol = { path = "../protocol" }
+policy = { path = "../policy" }
+state-store = { path = "../state-store" }
+daemon = { path = "../daemon" }
+publisher = { path = "../publisher" }
+cli = { path = "../cli" }
+parking_lot = { workspace = true }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.12"

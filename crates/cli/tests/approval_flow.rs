@@ -1,3 +1,4 @@
+use cli::commands::approval::CommandError;
 use cli::{ApprovalCommand, ControlClient, OutputFormat, RevealCommand, RevealError};
 use daemon::DaemonCoordinator;
 use domain::{BatchId, ProjectId, WorkspaceId};
@@ -13,6 +14,8 @@ fn test_cli_approval_flow_and_user_presence_enforcement() {
     let hmac_key = b"test-hmac-key-123456789012345678".to_vec();
 
     let state_writer = Arc::new(StateStoreWriter::new(&db_path, hmac_key).unwrap());
+    let coordinator = Arc::new(DaemonCoordinator::new(state_writer.clone(), &blob_dir, 10, 10));
+
     let proj_id = ProjectId::new_v7();
     let ws_id = WorkspaceId::new_v7();
     let batch_id = BatchId::new_v7();
@@ -27,41 +30,45 @@ fn test_cli_approval_flow_and_user_presence_enforcement() {
         .create_batch(batch_id, ws_id, proj_id, None)
         .unwrap();
 
-    let coordinator = DaemonCoordinator::new(state_writer.clone(), &blob_dir, 5, 5);
-    let client = ControlClient::new(r"\\.\pipe\porygon_control", "operator@example.com");
+    #[cfg(windows)]
+    let endpoint_path = format!(r"\\.\pipe\porygon_control_test_{}", uuid::Uuid::now_v7());
+    #[cfg(unix)]
+    let endpoint_path = format!("/tmp/porygon_control_test_{}.sock", uuid::Uuid::now_v7());
 
+    let mut listener = daemon::ipc::control_listener::ControlEndpointListener::new(&endpoint_path);
+    listener.start(coordinator.clone()).unwrap();
+
+    let client = ControlClient::new(&endpoint_path, "security-admin");
     let artifact_digest = "art-sha256-11112222";
     let manifest_digest = "man-sha256-33334444";
 
     // 1. Without user presence confirmation -> fails immediately with UserPresenceDenied
     let err_no_presence = ApprovalCommand::grant_approval(
         &client,
-        &coordinator,
         proj_id,
         batch_id,
         artifact_digest,
         manifest_digest,
         false,
-        false, // NOT confirmed!
-    ).unwrap_err();
+        false, // Denied presence
+    );
+    assert!(matches!(err_no_presence, Err(CommandError::UserPresenceDenied)));
 
-    assert!(matches!(err_no_presence, cli::commands::approval::CommandError::UserPresenceDenied));
-
-    // 2. With user presence confirmation -> succeeds and durably admits operation in state store
+    // 2. With user presence confirmation -> succeeds over Control IPC and durably admits operation in state store
     let (approval, op_id) = ApprovalCommand::grant_approval(
         &client,
-        &coordinator,
         proj_id,
         batch_id,
         artifact_digest,
         manifest_digest,
         false,
-        true, // Confirmed!
-    ).unwrap();
+        true, // Confirmed presence
+    )
+    .unwrap();
 
     assert_eq!(approval.batch_id, batch_id.to_string());
     assert_eq!(approval.canonical_artifact_digest, artifact_digest);
-    assert_eq!(approval.user_principal, "operator@example.com");
+    assert_eq!(approval.user_principal, "security-admin");
 
     // Verify operation was durably admitted in the database
     let reader = state_writer.open_reader().unwrap();
@@ -76,8 +83,10 @@ fn test_cli_approval_flow_and_user_presence_enforcement() {
     // 3. Render approval in Table format
     let rendered = ApprovalCommand::render_approval(&approval, OutputFormat::Table);
     assert!(rendered.contains(&batch_id.to_string()));
-    assert!(rendered.contains("operator@example.com"));
+    assert!(rendered.contains("security-admin"));
     assert!(rendered.contains("art-sha256-11112222"));
+
+    listener.stop();
 }
 
 #[test]

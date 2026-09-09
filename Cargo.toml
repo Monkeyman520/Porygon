@@ -19,6 +19,7 @@ members = [
     "crates/cli",
     "crates/application",
     "crates/mcp-adapter",
+    "crates/control-ui",
 ]
 
 [workspace.package]

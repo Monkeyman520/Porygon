@@ -22,7 +22,6 @@ impl ApprovalCommand {
     /// Requires verified user presence, constructs the HumanApprovalRecord, and submits it to the daemon.
     pub fn grant_approval(
         client: &ControlClient,
-        coordinator: &daemon::DaemonCoordinator,
         project_id: domain::ProjectId,
         batch_id: domain::BatchId,
         canonical_artifact_digest: &str,
@@ -45,15 +44,13 @@ impl ApprovalCommand {
             explicit_truncation_acknowledged,
         );
 
-        // Submit approval request to daemon coordinator using authenticated Control role
+        // Submit approval request to daemon coordinator over Trusted Control IPC endpoint (Spec §18, §21.2)
         let (op_id, _state) = client.submit_control_approval(
-            coordinator,
             project_id,
             batch_id,
             &approval_id,
             canonical_artifact_digest,
         )?;
-
         Ok((approval, op_id))
     }
 

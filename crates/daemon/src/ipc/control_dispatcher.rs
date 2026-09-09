@@ -1,0 +1,120 @@
+use crate::coordinator::DaemonCoordinator;
+use crate::ipc::auth::EndpointRole;
+use crate::ipc::control_protocol::{ControlRpcRequest, ControlRpcResponse};
+use crate::ipc::framing::{DEFAULT_MAX_FRAME_BYTES, read_frame, write_frame};
+use state_store::AdmissionRequest;
+use std::io::{Read, Write};
+use std::sync::Arc;
+
+/// Dispatches requests received strictly on the Trusted Control IPC endpoint (Spec §7.1, §21.2).
+pub struct ControlRpcDispatcher {
+    coordinator: Arc<DaemonCoordinator>,
+}
+
+impl ControlRpcDispatcher {
+    pub fn new(coordinator: Arc<DaemonCoordinator>) -> Self {
+        Self { coordinator }
+    }
+
+    /// Handles a single incoming Control RPC request, enforcing Control role and admission.
+    pub fn handle_request(&self, req: ControlRpcRequest) -> ControlRpcResponse {
+        let req_id = req.id.clone();
+
+        // Enforce physical endpoint role and token audience/expiry verification (Spec §4, §20)
+        if let Err(e) = crate::ipc::auth::verify_session_role(EndpointRole::Control, &req.token) {
+            return ControlRpcResponse::err(req_id, "AUTH_FAILED", e.to_string());
+        }
+
+        // Enforce control method permissions
+        if let Err(e) = crate::ipc::auth::verify_method_permission(EndpointRole::Control, &req.method) {
+            return ControlRpcResponse::err(req_id, "METHOD_NOT_PERMITTED", e.to_string());
+        }
+
+        match req.method.as_str() {
+            "approve_batch" => {
+                let Some(batch_id) = req.batch_id else {
+                    return ControlRpcResponse::err(req_id, "INVALID_ARGUMENT", "batch_id is required");
+                };
+
+                let canonical_digest = req
+                    .payload
+                    .get("canonical_artifact_digest")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+
+                let admission_req = AdmissionRequest::new(
+                    domain::OperationId::new_v7(),
+                    req.project_id,
+                    req.client_request_id,
+                    &req.token.principal,
+                    "CONTROL",
+                    canonical_digest,
+                )
+                .with_batch(batch_id);
+
+                match self.coordinator.handle_admit_operation(
+                    EndpointRole::Control,
+                    &req.token,
+                    "approve_batch",
+                    admission_req,
+                ) {
+                    Ok((op_id, state)) => ControlRpcResponse::ok(req_id, op_id, state, None),
+                    Err(e) => ControlRpcResponse::err(req_id, "ADMISSION_FAILED", e.to_string()),
+                }
+            }
+            "get_batch_status" => {
+                let Some(batch_id) = req.batch_id else {
+                    return ControlRpcResponse::err(req_id, "INVALID_ARGUMENT", "batch_id is required");
+                };
+                match self.coordinator.query_batch(batch_id) {
+                    Ok(Some(record)) => ControlRpcResponse {
+                        id: req_id,
+                        success: true,
+                        operation_id: None,
+                        state: None,
+                        result: Some(serde_json::json!({
+                            "batch_id": record.batch_id.to_string(),
+                            "workspace_id": record.workspace_id.to_string(),
+                            "project_id": record.project_id.to_string(),
+                            "state": record.state,
+                            "head_revision": record.head_revision,
+                            "base_commit_hash": record.base_commit_hash,
+                        })),
+                        error: None,
+                    },
+                    Ok(None) => ControlRpcResponse::err(req_id, "NOT_FOUND", "Batch not found"),
+                    Err(e) => ControlRpcResponse::err(req_id, "STATE_STORE_ERROR", e.to_string()),
+                }
+            }
+            other => ControlRpcResponse::err(req_id, "UNKNOWN_METHOD", format!("Unknown control method: {other}")),
+        }
+    }
+
+    /// Serves a framed connection stream loop until EOF or error.
+    pub fn serve_connection<S: Read + Write>(&self, mut stream: S) {
+        loop {
+            let frame = match read_frame(&mut stream, DEFAULT_MAX_FRAME_BYTES) {
+                Ok(bytes) => bytes,
+                Err(_) => break,
+            };
+
+            let req: ControlRpcRequest = match serde_json::from_slice(&frame) {
+                Ok(r) => r,
+                Err(e) => {
+                    let err_resp = ControlRpcResponse::err("unknown", "DESERIALIZATION_ERROR", e.to_string());
+                    if let Ok(bytes) = serde_json::to_vec(&err_resp) {
+                        let _ = write_frame(&mut stream, &bytes);
+                    }
+                    continue;
+                }
+            };
+
+            let resp = self.handle_request(req);
+            if let Ok(bytes) = serde_json::to_vec(&resp) {
+                if write_frame(&mut stream, &bytes).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
