@@ -11,11 +11,10 @@ pub enum PolicyResolutionError {
     #[error("GitAttributes error: {0}")]
     GitAttributes(#[from] crate::git_attributes::GitAttributesError),
     #[error("Charset decode/encode round-trip error for {encoding}: {reason}")]
-    CharsetRoundTripError {
-        encoding: String,
-        reason: String,
-    },
-    #[error("Whole-file replacement of mixed-EOL content rejected without explicit normalization decision")]
+    CharsetRoundTripError { encoding: String, reason: String },
+    #[error(
+        "Whole-file replacement of mixed-EOL content rejected without explicit normalization decision"
+    )]
     MixedEolRequiresExplicitNormalization,
 }
 
@@ -80,6 +79,7 @@ pub struct TextFormatDecision {
 
 /// Unified decision engine implementing the exact spec precedence hierarchy (Spec §12).
 pub struct TextPolicyEngine {
+    #[allow(dead_code)]
     workspace_root: PathBuf,
     ec_resolver: EditorConfigResolver,
     git_resolver: GitAttributesResolver,
@@ -165,7 +165,11 @@ impl TextPolicyEngine {
                     "lf" => Some(TargetEol::Lf),
                     "crlf" => Some(TargetEol::Crlf),
                     "native" => {
-                        if cfg!(windows) { Some(TargetEol::Crlf) } else { Some(TargetEol::Lf) }
+                        if cfg!(windows) {
+                            Some(TargetEol::Crlf)
+                        } else {
+                            Some(TargetEol::Lf)
+                        }
                     }
                     _ => None,
                 };
@@ -176,7 +180,9 @@ impl TextPolicyEngine {
         }
 
         // 4. If neither system resolves an EOL, an existing file keeps its current format.
-        if target_eol.is_none() && let Some(existing) = existing_content {
+        if target_eol.is_none()
+            && let Some(existing) = existing_content
+        {
             if let Some(existing_eol) = detect_predominant_eol(existing) {
                 target_eol = Some(existing_eol);
                 eol_source = EolDecisionSource::PreservedExisting;
@@ -222,7 +228,9 @@ impl TextPolicyEngine {
         // Spec §12: "Patch edits preserve untouched mixed line terminators.
         // Whole-file replacement of mixed-EOL content requires an explicit normalization decision."
         if is_mixed_eol(content) {
-            if is_whole_file_replacement && decision.eol_source == EolDecisionSource::PreservedExisting {
+            if is_whole_file_replacement
+                && decision.eol_source == EolDecisionSource::PreservedExisting
+            {
                 return Err(PolicyResolutionError::MixedEolRequiresExplicitNormalization);
             } else if !is_whole_file_replacement {
                 // For partial/patch edits with mixed EOL, preserve untouched lines
@@ -240,8 +248,12 @@ impl TextPolicyEngine {
         let (decoded_cow, _actual_enc, malformed) = encoding.decode(content);
         if malformed {
             return Err(PolicyResolutionError::CharsetRoundTripError {
-                encoding: decision.charset.clone().unwrap_or_else(|| "utf-8".to_string()),
-                reason: "Content contains bytes that cannot be decoded in target charset".to_string(),
+                encoding: decision
+                    .charset
+                    .clone()
+                    .unwrap_or_else(|| "utf-8".to_string()),
+                reason: "Content contains bytes that cannot be decoded in target charset"
+                    .to_string(),
             });
         }
         let mut text = decoded_cow.into_owned();
@@ -270,8 +282,12 @@ impl TextPolicyEngine {
         let (reencoded, _enc, unmappable) = encoding.encode(&text);
         if unmappable {
             return Err(PolicyResolutionError::CharsetRoundTripError {
-                encoding: decision.charset.clone().unwrap_or_else(|| "utf-8".to_string()),
-                reason: "Text contains characters that cannot be encoded in target charset".to_string(),
+                encoding: decision
+                    .charset
+                    .clone()
+                    .unwrap_or_else(|| "utf-8".to_string()),
+                reason: "Text contains characters that cannot be encoded in target charset"
+                    .to_string(),
             });
         }
 
@@ -326,8 +342,12 @@ pub fn detect_predominant_eol(bytes: &[u8]) -> Option<TargetEol> {
 }
 
 /// Decodes and re-encodes bytes using `encoding_rs` to guarantee round-trip validity.
-pub fn verify_and_encode_charset(bytes: &[u8], charset_name: &str) -> Result<Vec<u8>, PolicyResolutionError> {
-    let encoding = encoding_rs::Encoding::for_label(charset_name.as_bytes()).unwrap_or(encoding_rs::UTF_8);
+pub fn verify_and_encode_charset(
+    bytes: &[u8],
+    charset_name: &str,
+) -> Result<Vec<u8>, PolicyResolutionError> {
+    let encoding =
+        encoding_rs::Encoding::for_label(charset_name.as_bytes()).unwrap_or(encoding_rs::UTF_8);
     let (decoded, _enc, malformed) = encoding.decode(bytes);
     if malformed {
         return Err(PolicyResolutionError::CharsetRoundTripError {
@@ -340,7 +360,9 @@ pub fn verify_and_encode_charset(bytes: &[u8], charset_name: &str) -> Result<Vec
     if unmappable {
         return Err(PolicyResolutionError::CharsetRoundTripError {
             encoding: charset_name.to_string(),
-            reason: "Decoded text contains characters that cannot be re-encoded into target charset".to_string(),
+            reason:
+                "Decoded text contains characters that cannot be re-encoded into target charset"
+                    .to_string(),
         });
     }
 

@@ -6,9 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::TempDir;
 use text_policy::TextPolicyEngine;
-use workspace_engine::{
-    BatchHeadCommitter, BatchVfs, VersionToken, WriteAction, WriteFileItem,
-};
+use workspace_engine::{BatchHeadCommitter, BatchVfs, VersionToken, WriteAction, WriteFileItem};
 
 #[test]
 fn test_write_action_text_policy_integration_and_decision_source() {
@@ -68,8 +66,9 @@ fn test_write_action_text_policy_integration_and_decision_source() {
 
     // Initialize committer WITH the text policy engine!
     let policy_engine = Arc::new(TextPolicyEngine::new(root));
-    let committer = BatchHeadCommitter::new(blob_store.clone(), state_writer.clone(), enc_key.clone())
-        .with_text_policy(policy_engine);
+    let committer =
+        BatchHeadCommitter::new(blob_store.clone(), state_writer.clone(), enc_key.clone())
+            .with_text_policy(policy_engine);
 
     // 1. Create file with LF bytes: policy should normalize to CRLF and append final newline
     let op1 = OperationId::new_v7();
@@ -101,13 +100,18 @@ fn test_write_action_text_policy_integration_and_decision_source() {
 
     // Read back content to verify normalization occurred at write-time
     let file_resp = committer
-        .read_file(&vfs, workspace_engine::ReadFileRequest::new("src/hello.txt"))
+        .read_file(
+            &vfs,
+            workspace_engine::ReadFileRequest::new("src/hello.txt"),
+        )
         .unwrap();
     assert_eq!(file_resp.content, b"hello\r\nworld\r\n");
 
     // Verify format_decision_source in SQLite change_blobs
     let mut stmt = reader
-        .prepare("SELECT format_decision_source FROM change_blobs WHERE batch_id = ?1 AND sequence = 1")
+        .prepare(
+            "SELECT format_decision_source FROM change_blobs WHERE batch_id = ?1 AND sequence = 1",
+        )
         .unwrap();
     let source: String = stmt
         .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
@@ -143,12 +147,17 @@ fn test_write_action_text_policy_integration_and_decision_source() {
         .unwrap();
 
     let patched_resp = committer
-        .read_file(&vfs, workspace_engine::ReadFileRequest::new("src/hello.txt"))
+        .read_file(
+            &vfs,
+            workspace_engine::ReadFileRequest::new("src/hello.txt"),
+        )
         .unwrap();
     assert_eq!(patched_resp.content, b"hello\r\nporygon\r\n");
 
     let mut stmt2 = reader
-        .prepare("SELECT format_decision_source FROM change_blobs WHERE batch_id = ?1 AND sequence = 2")
+        .prepare(
+            "SELECT format_decision_source FROM change_blobs WHERE batch_id = ?1 AND sequence = 2",
+        )
         .unwrap();
     let source2: String = stmt2
         .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))

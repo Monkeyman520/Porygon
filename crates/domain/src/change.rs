@@ -1,4 +1,6 @@
-use crate::id::{AttemptId, BatchId, BlobDigest, ChangeBlobId, OperationId, ProjectId, WorkspaceId};
+use crate::id::{
+    AttemptId, BatchId, BlobDigest, ChangeBlobId, OperationId, ProjectId, WorkspaceId,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use time::OffsetDateTime;

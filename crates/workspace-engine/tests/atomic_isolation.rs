@@ -112,7 +112,9 @@ fn test_stale_token_preserves_batch_head_and_no_partial_advance() {
             content: b"updated f1\n".to_vec(),
         },
     );
-    committer.commit_batch_writes(&mut vfs, op1, Some(domain::AttemptId::new_v7()), &[item1]).unwrap();
+    committer
+        .commit_batch_writes(&mut vfs, op1, Some(domain::AttemptId::new_v7()), &[item1])
+        .unwrap();
 
     // Multi-file write where second item has stale token (d1 instead of updated token)
     let op2 = OperationId::new_v7();
@@ -144,8 +146,12 @@ fn test_stale_token_preserves_batch_head_and_no_partial_advance() {
             },
         ),
     ];
-    let res = committer.commit_batch_writes(&mut vfs, op2, Some(domain::AttemptId::new_v7()), &items);
-    assert!(matches!(res, Err(VfsError::OptimisticConcurrencyError { .. })));
+    let res =
+        committer.commit_batch_writes(&mut vfs, op2, Some(domain::AttemptId::new_v7()), &items);
+    assert!(matches!(
+        res,
+        Err(VfsError::OptimisticConcurrencyError { .. })
+    ));
     assert_eq!(vfs.current_head_sequence(), 1);
     assert!(vfs.get_file(std::path::Path::new("f2.txt")).is_none());
 
@@ -207,7 +213,14 @@ fn test_symlink_and_mode_change_lifecycle() {
         VersionToken::from_digest(&d1),
         WriteAction::ChangeMode { new_mode: 0o755 },
     );
-    committer.commit_batch_writes(&mut vfs, op1, Some(domain::AttemptId::new_v7()), &[mode_item]).unwrap();
+    committer
+        .commit_batch_writes(
+            &mut vfs,
+            op1,
+            Some(domain::AttemptId::new_v7()),
+            &[mode_item],
+        )
+        .unwrap();
 
     // 2. Change symlink
     let op2 = OperationId::new_v7();
@@ -229,7 +242,14 @@ fn test_symlink_and_mode_change_lifecycle() {
             new_target: "target/bin/script".to_string(),
         },
     );
-    committer.commit_batch_writes(&mut vfs, op2, Some(domain::AttemptId::new_v7()), &[sym_item]).unwrap();
+    committer
+        .commit_batch_writes(
+            &mut vfs,
+            op2,
+            Some(domain::AttemptId::new_v7()),
+            &[sym_item],
+        )
+        .unwrap();
     let sym_entry = vfs.get_file(std::path::Path::new("script.sh")).unwrap();
     assert!(sym_entry.is_symlink);
     assert_eq!(
@@ -245,7 +265,9 @@ fn test_symlink_and_mode_change_lifecycle() {
 
     // Reconstruct VFS from DB
     let reloaded = BatchVfs::load_from_db(&reader, batch_id).unwrap();
-    let reloaded_entry = reloaded.get_file(std::path::Path::new("script.sh")).unwrap();
+    let reloaded_entry = reloaded
+        .get_file(std::path::Path::new("script.sh"))
+        .unwrap();
     assert!(reloaded_entry.is_symlink);
     assert_eq!(
         reloaded_entry.symlink_target.as_deref(),
@@ -259,9 +281,15 @@ fn test_multi_file_patch_crash_isolation_ae10() {
     if std::env::var("CRASH_TEST_SUBPROCESS").is_ok() {
         let db_path = std::env::var("CRASH_DB_PATH").unwrap();
         let blob_dir = std::env::var("CRASH_BLOB_DIR").unwrap();
-        let proj_id = ProjectId::from_uuid(uuid::Uuid::parse_str(&std::env::var("CRASH_PROJ_ID").unwrap()).unwrap());
-        let ws_id = WorkspaceId::from_uuid(uuid::Uuid::parse_str(&std::env::var("CRASH_WS_ID").unwrap()).unwrap());
-        let batch_id = BatchId::from_uuid(uuid::Uuid::parse_str(&std::env::var("CRASH_BATCH_ID").unwrap()).unwrap());
+        let proj_id = ProjectId::from_uuid(
+            uuid::Uuid::parse_str(&std::env::var("CRASH_PROJ_ID").unwrap()).unwrap(),
+        );
+        let ws_id = WorkspaceId::from_uuid(
+            uuid::Uuid::parse_str(&std::env::var("CRASH_WS_ID").unwrap()).unwrap(),
+        );
+        let batch_id = BatchId::from_uuid(
+            uuid::Uuid::parse_str(&std::env::var("CRASH_BATCH_ID").unwrap()).unwrap(),
+        );
 
         let hmac_key = b"test-hmac-key-123456789012345678".to_vec();
         let enc_key = b"test-aes-key-1234567890123456789".to_vec();
@@ -271,10 +299,13 @@ fn test_multi_file_patch_crash_isolation_ae10() {
         quota_config.min_recovery_reserve_bytes = 1024 * 1024; // 1 MiB reserve for test tempdir
         let quota = Arc::new(QuotaManager::new(quota_config));
         let blob_store = Arc::new(BlobStore::new(&blob_dir, quota).unwrap());
-        let coordinator = content_store::CrossStoreCoordinator::new(blob_store.clone(), state_writer.clone())
-            .with_fault_injection(FaultInjectionPoint::CrashBeforeSqliteCommit);
+        let coordinator =
+            content_store::CrossStoreCoordinator::new(blob_store.clone(), state_writer.clone())
+                .with_fault_injection(FaultInjectionPoint::CrashBeforeSqliteCommit);
 
-        let op_id = OperationId::from_uuid(uuid::Uuid::parse_str(&std::env::var("CRASH_OP_ID").unwrap()).unwrap());
+        let op_id = OperationId::from_uuid(
+            uuid::Uuid::parse_str(&std::env::var("CRASH_OP_ID").unwrap()).unwrap(),
+        );
         let change = domain::ChangeBlob {
             change_id: domain::ChangeBlobId::new_v7(),
             project_id: proj_id,
@@ -343,7 +374,11 @@ fn test_multi_file_patch_crash_isolation_ae10() {
         .status()
         .expect("Failed to run subprocess");
 
-    assert_eq!(status.code(), Some(99), "Subprocess should have crashed before SQLite commit");
+    assert_eq!(
+        status.code(),
+        Some(99),
+        "Subprocess should have crashed before SQLite commit"
+    );
 
     // Reopen SQLite reader and verify no ChangeBlobs exist and intent is in PREPARING
     let reader = state_writer.open_reader().unwrap();
@@ -353,12 +388,18 @@ fn test_multi_file_patch_crash_isolation_ae10() {
     let count: i64 = stmt
         .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
         .unwrap();
-    assert_eq!(count, 0, "No partial ChangeBlobs may be visible after crash!");
+    assert_eq!(
+        count, 0,
+        "No partial ChangeBlobs may be visible after crash!"
+    );
     let mut intent_stmt = reader
         .prepare("SELECT state FROM mutation_intents WHERE batch_id = ?1")
         .unwrap();
     let state: String = intent_stmt
         .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
         .unwrap();
-    assert_eq!(state, "PREPARING", "Mutation intent must remain in PREPARING!");
+    assert_eq!(
+        state, "PREPARING",
+        "Mutation intent must remain in PREPARING!"
+    );
 }

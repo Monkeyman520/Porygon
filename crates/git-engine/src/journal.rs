@@ -78,7 +78,9 @@ impl WorktreeJournal {
         branch_name: Option<&str>,
         lock_reason: Option<&str>,
     ) -> Result<(), JournalError> {
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
         conn.execute(
             "INSERT INTO worktree_journal (
                 worktree_id, batch_id, worktree_path, branch_name, locked, lock_reason, status, created_at, updated_at
@@ -101,7 +103,9 @@ impl WorktreeJournal {
         conn: &Connection,
         worktree_path: &Path,
     ) -> Result<(), JournalError> {
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
         conn.execute(
             "UPDATE worktree_journal SET status = 'REMOVED', locked = 0, updated_at = ?1 WHERE worktree_path = ?2",
             params![now, worktree_path.to_string_lossy().to_string()],
@@ -110,7 +114,9 @@ impl WorktreeJournal {
     }
 
     /// Lists all runtime-owned worktrees that are currently ACTIVE (for startup recovery).
-    pub fn list_active_worktrees(conn: &Connection) -> Result<Vec<WorktreeJournalRecord>, JournalError> {
+    pub fn list_active_worktrees(
+        conn: &Connection,
+    ) -> Result<Vec<WorktreeJournalRecord>, JournalError> {
         let mut stmt = conn.prepare(
             "SELECT worktree_id, batch_id, worktree_path, branch_name, locked, lock_reason, status, created_at, updated_at
              FROM worktree_journal WHERE status = 'ACTIVE'",
@@ -119,7 +125,11 @@ impl WorktreeJournal {
         let rows = stmt.query_map([], |r| {
             let batch_str: String = r.get(1)?;
             let batch_uuid = uuid::Uuid::parse_str(&batch_str).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
             })?;
             let status_str: String = r.get(6)?;
             let status = if status_str == "ACTIVE" {

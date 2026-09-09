@@ -28,7 +28,12 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
     let master_keys_plaintext = vec![0x99; 32];
 
     let state_writer = Arc::new(StateStoreWriter::new(&db_path, audit_hmac_key.clone()).unwrap());
-    let coordinator = Arc::new(DaemonCoordinator::new(state_writer.clone(), &blob_dir, 10, 10));
+    let coordinator = Arc::new(DaemonCoordinator::new(
+        state_writer.clone(),
+        &blob_dir,
+        10,
+        10,
+    ));
 
     let proj_id = ProjectId::new_v7();
     let ws_id = WorkspaceId::new_v7();
@@ -69,14 +74,31 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
     .with_batch(batch_id);
 
     coordinator
-        .handle_admit_operation(daemon::ipc::auth::EndpointRole::Agent, &daemon::ipc::auth::SessionToken::new("tok", daemon::ipc::auth::EndpointRole::Agent, "operator@example.com", 3600), "write_file", req)
+        .handle_admit_operation(
+            daemon::ipc::auth::EndpointRole::Agent,
+            &daemon::ipc::auth::SessionToken::new(
+                "tok",
+                daemon::ipc::auth::EndpointRole::Agent,
+                "operator@example.com",
+                3600,
+            ),
+            "write_file",
+            req,
+        )
         .unwrap();
 
     let (digest1, _) = blob_store
-        .put_blob_with_reservation(proj_id, batch_id, &master_keys_plaintext, b"Hello World from pre-backup state!")
+        .put_blob_with_reservation(
+            proj_id,
+            batch_id,
+            &master_keys_plaintext,
+            b"Hello World from pre-backup state!",
+        )
         .unwrap();
 
-    state_writer.record_blob_reference(proj_id, &digest1, 35).unwrap();
+    state_writer
+        .record_blob_reference(proj_id, &digest1, 35)
+        .unwrap();
 
     let change = domain::ChangeBlob {
         change_id: domain::ChangeBlobId::new_v7(),
@@ -101,11 +123,21 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
     };
 
     state_writer
-        .commit_linearized_batch(None, Some(0), vec![(proj_id, digest1.as_str().to_string(), 35)], vec![change])
+        .commit_linearized_batch(
+            None,
+            Some(0),
+            vec![(proj_id, digest1.as_str().to_string(), 35)],
+            vec![change],
+        )
         .unwrap();
 
     state_writer
-        .append_audit_event(Some(op_id), Some(batch_id), "BLOB_WRITTEN", r#"{"file":"src/lib.rs"}"#)
+        .append_audit_event(
+            Some(op_id),
+            Some(batch_id),
+            "BLOB_WRITTEN",
+            r#"{"file":"src/lib.rs"}"#,
+        )
         .unwrap();
 
     // 2. Export Hot Backup
@@ -145,7 +177,12 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
         .unwrap_err();
 
         // Must fail closed with FileTampered error
-        assert!(matches!(err, cli::commands::backup::BackupCommandError::Restore(daemon::backup::restore::RestoreError::FileTampered { .. })));
+        assert!(matches!(
+            err,
+            cli::commands::backup::BackupCommandError::Restore(
+                daemon::backup::restore::RestoreError::FileTampered { .. }
+            )
+        ));
     }
 
     // Acceptance 4: Tamper Rejection Test B - Corrupt a single byte in a backed-up blob
@@ -169,7 +206,12 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
         )
         .unwrap_err();
 
-        assert!(matches!(err, cli::commands::backup::BackupCommandError::Restore(daemon::backup::restore::RestoreError::FileTampered { .. })));
+        assert!(matches!(
+            err,
+            cli::commands::backup::BackupCommandError::Restore(
+                daemon::backup::restore::RestoreError::FileTampered { .. }
+            )
+        ));
     }
 
     // Acceptance 4: Tamper Rejection Test C - Alter epoch in SQLite directly
@@ -181,7 +223,11 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
         let tampered_sqlite = backup_tampered_dir.join("state_snapshot.db");
         {
             let conn = rusqlite::Connection::open(&tampered_sqlite).unwrap();
-            conn.execute("UPDATE database_epoch SET epoch_counter = 99999 WHERE id = 1", []).unwrap();
+            conn.execute(
+                "UPDATE database_epoch SET epoch_counter = 99999 WHERE id = 1",
+                [],
+            )
+            .unwrap();
         }
 
         let err = BackupCommand::verify_backup(
@@ -194,7 +240,10 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
         .unwrap_err();
 
         // Fails closed on epoch mismatch or snapshot sha mismatch
-        assert!(matches!(err, cli::commands::backup::BackupCommandError::Restore(_)));
+        assert!(matches!(
+            err,
+            cli::commands::backup::BackupCommandError::Restore(_)
+        ));
     }
 
     // Acceptance 4: Tamper Rejection Test D - Alter key bundle metadata (kdf_salt_hex / iterations)
@@ -204,9 +253,14 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
         copy_dir_recursive(&backup_dir, &backup_tampered_dir).unwrap();
 
         let manifest_file = backup_tampered_dir.join("manifest.json");
-        let mut manifest_val: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_file).unwrap()).unwrap();
+        let mut manifest_val: serde_json::Value =
+            serde_json::from_slice(&fs::read(&manifest_file).unwrap()).unwrap();
         manifest_val["wrapped_keys"]["kdf_iterations"] = serde_json::json!(50_000); // Tampered KDF iterations!
-        fs::write(&manifest_file, serde_json::to_string_pretty(&manifest_val).unwrap()).unwrap();
+        fs::write(
+            &manifest_file,
+            serde_json::to_string_pretty(&manifest_val).unwrap(),
+        )
+        .unwrap();
 
         let err = BackupCommand::verify_backup(
             &backup_tampered_dir,
@@ -218,7 +272,14 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
         .unwrap_err();
 
         // Manifest signature verification must fail closed because key bundle metadata is covered by the digest!
-        assert!(matches!(err, cli::commands::backup::BackupCommandError::Restore(daemon::backup::restore::RestoreError::Manifest(daemon::backup::manifest::ManifestError::InvalidSignature))));
+        assert!(matches!(
+            err,
+            cli::commands::backup::BackupCommandError::Restore(
+                daemon::backup::restore::RestoreError::Manifest(
+                    daemon::backup::manifest::ManifestError::InvalidSignature
+                )
+            )
+        ));
     }
 
     // 4. Acceptance 3: Offline Restoration onto a clean test machine

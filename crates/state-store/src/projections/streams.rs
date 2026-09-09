@@ -12,7 +12,9 @@ pub const MAX_STREAM_BYTES_PER_ATTEMPT: u64 = 10 * 1024 * 1024; // 10 MiB quota 
 pub enum StreamError {
     #[error("SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("Stream limit exceeded: attempt {attempt_id} stream {stream_kind} exceeded {limit} bytes")]
+    #[error(
+        "Stream limit exceeded: attempt {attempt_id} stream {stream_kind} exceeded {limit} bytes"
+    )]
     QuotaExceeded {
         attempt_id: String,
         stream_kind: String,
@@ -85,17 +87,19 @@ impl StreamStore {
         payload: &[u8],
     ) -> Result<StreamChunkRecord, StreamError> {
         let chunk_id = format!("chk-{}", uuid::Uuid::now_v7());
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
 
         // 1. Check cumulative bytes for this attempt and stream
         let mut sum_stmt = conn.prepare(
             "SELECT COALESCE(SUM(byte_count), 0) FROM output_streams
              WHERE attempt_id = ?1 AND stream_kind = ?2",
         )?;
-        let current_total: u64 = sum_stmt.query_row(
-            params![attempt_id.to_string(), stream_kind.as_str()],
-            |r| r.get(0),
-        )?;
+        let current_total: u64 = sum_stmt
+            .query_row(params![attempt_id.to_string(), stream_kind.as_str()], |r| {
+                r.get(0)
+            })?;
 
         let available = MAX_STREAM_BYTES_PER_ATTEMPT.saturating_sub(current_total);
         let (effective_bytes, status) = if (payload.len() as u64) > available {
@@ -154,34 +158,31 @@ impl StreamStore {
              FROM output_streams WHERE attempt_id = ?1 AND stream_kind = ?2 ORDER BY sequence ASC",
         )?;
 
-        let rows = stmt.query_map(
-            params![attempt_id.to_string(), stream_kind.as_str()],
-            |r| {
-                let op_str: String = r.get(1)?;
-                let op_uuid = uuid::Uuid::parse_str(&op_str).unwrap();
-                let att_str: String = r.get(2)?;
-                let att_uuid = uuid::Uuid::parse_str(&att_str).unwrap();
-                let st_str: String = r.get(8)?;
-                let status = match st_str.as_str() {
-                    "TRUNCATED" => ChunkStatus::Truncated,
-                    "LOST" => ChunkStatus::Lost,
-                    _ => ChunkStatus::Complete,
-                };
+        let rows = stmt.query_map(params![attempt_id.to_string(), stream_kind.as_str()], |r| {
+            let op_str: String = r.get(1)?;
+            let op_uuid = uuid::Uuid::parse_str(&op_str).unwrap();
+            let att_str: String = r.get(2)?;
+            let att_uuid = uuid::Uuid::parse_str(&att_str).unwrap();
+            let st_str: String = r.get(8)?;
+            let status = match st_str.as_str() {
+                "TRUNCATED" => ChunkStatus::Truncated,
+                "LOST" => ChunkStatus::Lost,
+                _ => ChunkStatus::Complete,
+            };
 
-                Ok(StreamChunkRecord {
-                    chunk_id: r.get(0)?,
-                    operation_id: OperationId::from_uuid(op_uuid),
-                    attempt_id: AttemptId::from_uuid(att_uuid),
-                    stream_kind,
-                    sequence: r.get::<_, i64>(4)? as u64,
-                    byte_count: r.get::<_, i64>(5)? as u64,
-                    chunk_digest: r.get(6)?,
-                    payload_bytes: r.get(7)?,
-                    status,
-                    created_at: r.get(9)?,
-                })
-            },
-        )?;
+            Ok(StreamChunkRecord {
+                chunk_id: r.get(0)?,
+                operation_id: OperationId::from_uuid(op_uuid),
+                attempt_id: AttemptId::from_uuid(att_uuid),
+                stream_kind,
+                sequence: r.get::<_, i64>(4)? as u64,
+                byte_count: r.get::<_, i64>(5)? as u64,
+                chunk_digest: r.get(6)?,
+                payload_bytes: r.get(7)?,
+                status,
+                created_at: r.get(9)?,
+            })
+        })?;
 
         let mut list = Vec::new();
         for r in rows {

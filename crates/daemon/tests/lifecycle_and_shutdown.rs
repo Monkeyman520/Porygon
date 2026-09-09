@@ -1,12 +1,15 @@
-use daemon::{
-    CapacityError, CoordinatorError, DaemonCoordinator, EndpointRole, SessionToken,
-};
+use daemon::{CapacityError, CoordinatorError, DaemonCoordinator, EndpointRole, SessionToken};
 use domain::{ClientRequestId, OperationId, ProjectId};
 use state_store::{AdmissionRequest, StateStoreWriter};
 use std::sync::Arc;
 use tempfile::TempDir;
 
-fn setup_daemon_env() -> (TempDir, Arc<StateStoreWriter>, Arc<DaemonCoordinator>, ProjectId) {
+fn setup_daemon_env() -> (
+    TempDir,
+    Arc<StateStoreWriter>,
+    Arc<DaemonCoordinator>,
+    ProjectId,
+) {
     let tmp = TempDir::new().unwrap();
     let db_path = tmp.path().join("state.db");
     let blob_dir = tmp.path().join("blobs");
@@ -50,7 +53,8 @@ fn test_capacity_reservation_and_control_isolation() {
         "AGENT",
         "digest-1",
     );
-    let res1 = coordinator.handle_admit_operation(EndpointRole::Agent, &agent_token, "read_file", req1);
+    let res1 =
+        coordinator.handle_admit_operation(EndpointRole::Agent, &agent_token, "read_file", req1);
     assert!(res1.is_ok());
 
     let req2 = AdmissionRequest::new(
@@ -61,7 +65,8 @@ fn test_capacity_reservation_and_control_isolation() {
         "AGENT",
         "digest-2",
     );
-    let res2 = coordinator.handle_admit_operation(EndpointRole::Agent, &agent_token, "read_file", req2);
+    let res2 =
+        coordinator.handle_admit_operation(EndpointRole::Agent, &agent_token, "read_file", req2);
     assert!(res2.is_ok());
 
     // 3rd Agent request must fail with AgentQueueSaturated
@@ -73,8 +78,14 @@ fn test_capacity_reservation_and_control_isolation() {
         "AGENT",
         "digest-3",
     );
-    let res3 = coordinator.handle_admit_operation(EndpointRole::Agent, &agent_token, "read_file", req3);
-    assert!(matches!(res3, Err(CoordinatorError::Capacity(CapacityError::AgentQueueSaturated { .. }))));
+    let res3 =
+        coordinator.handle_admit_operation(EndpointRole::Agent, &agent_token, "read_file", req3);
+    assert!(matches!(
+        res3,
+        Err(CoordinatorError::Capacity(
+            CapacityError::AgentQueueSaturated { .. }
+        ))
+    ));
 
     // 2. CRITICAL ACCEPTANCE: Even though Agent queue is 100% saturated, Control requests are admitted without delay!
     let req_ctrl = AdmissionRequest::new(
@@ -91,7 +102,10 @@ fn test_capacity_reservation_and_control_isolation() {
         "approve_batch",
         req_ctrl,
     );
-    assert!(res_ctrl.is_ok(), "Control capacity reservation must guarantee immediate admission!");
+    assert!(
+        res_ctrl.is_ok(),
+        "Control capacity reservation must guarantee immediate admission!"
+    );
 }
 
 #[test]
@@ -143,6 +157,7 @@ fn test_ordered_graceful_shutdown_rejects_new_mutations() {
         "digest-shut",
     );
 
-    let res = coordinator.handle_admit_operation(EndpointRole::Agent, &agent_token, "read_file", req);
+    let res =
+        coordinator.handle_admit_operation(EndpointRole::Agent, &agent_token, "read_file", req);
     assert!(matches!(res, Err(CoordinatorError::ShuttingDown)));
 }

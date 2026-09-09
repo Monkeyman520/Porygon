@@ -472,6 +472,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "conformance-tests"
+version = "0.1.0"
+dependencies = [
+ "cli",
+ "command-runner",
+ "content-store",
+ "control-ui",
+ "daemon",
+ "domain",
+ "git-engine",
+ "mcp-adapter",
+ "monty-adapter",
+ "platform-fs",
+ "policy",
+ "project-registry",
+ "protocol",
+ "publisher",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "state-store",
+ "tempfile",
+ "text-policy",
+ "uuid",
+ "workspace-engine",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2088,6 +2116,15 @@ dependencies = [
  "thiserror",
  "time",
  "uuid",
+]
+
+[[package]]
+name = "xtask"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

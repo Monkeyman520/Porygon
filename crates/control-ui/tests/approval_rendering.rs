@@ -1,6 +1,4 @@
-use control_ui::views::approvals::{
-    ApprovalSubmissionRequest, ApprovalVisualizer,
-};
+use control_ui::views::approvals::{ApprovalSubmissionRequest, ApprovalVisualizer};
 use control_ui::views::diff_viewer::DiffViewer;
 use domain::ChangeType;
 use publisher::{ApprovalError, CanonicalReviewArtifact, CanonicalReviewItem};
@@ -32,8 +30,18 @@ fn test_anti_confusion_and_homoglyph_rendering_acceptance() {
 
     let rendered_homoglyph = DiffViewer::render_item(&homoglyph_item, None);
     assert!(rendered_homoglyph.has_confusables);
-    assert!(rendered_homoglyph.display_path.contains("[CONFUSABLE:cyrillic:a:U+0430]"));
-    assert!(rendered_homoglyph.warning_badge.as_ref().unwrap().contains("HOMOGLYPH CONFUSABLE CHARACTERS DETECTED"));
+    assert!(
+        rendered_homoglyph
+            .display_path
+            .contains("[CONFUSABLE:cyrillic:a:U+0430]")
+    );
+    assert!(
+        rendered_homoglyph
+            .warning_badge
+            .as_ref()
+            .unwrap()
+            .contains("HOMOGLYPH CONFUSABLE CHARACTERS DETECTED")
+    );
 
     // Bidirectional text override ('\u{202E}' Right-to-Left Override)
     let bidi_item = CanonicalReviewItem {
@@ -57,7 +65,13 @@ fn test_anti_confusion_and_homoglyph_rendering_acceptance() {
     let rendered_bidi = DiffViewer::render_item(&bidi_item, None);
     assert!(rendered_bidi.has_bidi_overrides);
     assert!(rendered_bidi.display_path.contains("[U+202E]"));
-    assert!(rendered_bidi.warning_badge.as_ref().unwrap().contains("BIDIRECTIONAL TEXT OVERRIDE DETECTED"));
+    assert!(
+        rendered_bidi
+            .warning_badge
+            .as_ref()
+            .unwrap()
+            .contains("BIDIRECTIONAL TEXT OVERRIDE DETECTED")
+    );
 }
 
 #[test]
@@ -165,15 +179,20 @@ fn test_exceptional_consent_enforcement_acceptance() {
     };
 
     // Must FAIL validation according to Spec §18
-    let err_trunc = ApprovalVisualizer::process_approval("security-admin", &trunc_view, &trunc_sub_no_ack);
-    assert!(matches!(err_trunc, Err(ApprovalError::TruncatedUndisplayedContent)));
+    let err_trunc =
+        ApprovalVisualizer::process_approval("security-admin", &trunc_view, &trunc_sub_no_ack);
+    assert!(matches!(
+        err_trunc,
+        Err(ApprovalError::TruncatedUndisplayedContent)
+    ));
 
     // With explicit acknowledgement checkbox checked -> Succeeds
     let trunc_sub_with_ack = ApprovalSubmissionRequest {
         explicit_truncation_acknowledged: true, // User checked the box
         ..trunc_sub_no_ack
     };
-    let ok_trunc = ApprovalVisualizer::process_approval("security-admin", &trunc_view, &trunc_sub_with_ack);
+    let ok_trunc =
+        ApprovalVisualizer::process_approval("security-admin", &trunc_view, &trunc_sub_with_ack);
     assert!(ok_trunc.is_ok());
 
     // Case 3: Batch with BINARY item
@@ -197,14 +216,19 @@ fn test_exceptional_consent_enforcement_acceptance() {
     };
 
     // Must FAIL validation
-    let err_bin = ApprovalVisualizer::process_approval("security-admin", &bin_view, &bin_sub_no_ack);
-    assert!(matches!(err_bin, Err(ApprovalError::TruncatedUndisplayedContent)));
+    let err_bin =
+        ApprovalVisualizer::process_approval("security-admin", &bin_view, &bin_sub_no_ack);
+    assert!(matches!(
+        err_bin,
+        Err(ApprovalError::TruncatedUndisplayedContent)
+    ));
 
     // With explicit acknowledgement -> Succeeds
     let bin_sub_with_ack = ApprovalSubmissionRequest {
         explicit_truncation_acknowledged: true,
         ..bin_sub_no_ack
     };
-    let ok_bin = ApprovalVisualizer::process_approval("security-admin", &bin_view, &bin_sub_with_ack);
+    let ok_bin =
+        ApprovalVisualizer::process_approval("security-admin", &bin_view, &bin_sub_with_ack);
     assert!(ok_bin.is_ok());
 }

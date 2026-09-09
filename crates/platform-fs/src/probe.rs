@@ -139,7 +139,10 @@ fn probe_windows_security_grade(path: &Path) -> SecurityGrade {
         if fs_type == "NTFS" || fs_type == "ReFS" {
             // Real dynamic capability probe on the target volume (Spec §9.1):
             // 1. Test isolated sub-directory creation and NtCreateFile parent-relative opening + content reading.
-            if let Ok(temp_sub) = tempfile::Builder::new().prefix(".porygon_probe_").tempdir_in(path) {
+            if let Ok(temp_sub) = tempfile::Builder::new()
+                .prefix(".porygon_probe_")
+                .tempdir_in(path)
+            {
                 let probe_file = temp_sub.path().join("probe.bin");
                 let probe_bytes = b"porygon-handle-probe-verification-bytes";
                 if std::fs::write(&probe_file, probe_bytes).is_ok() {
@@ -147,12 +150,14 @@ fn probe_windows_security_grade(path: &Path) -> SecurityGrade {
                         if let Ok(mut opened) = crate::open_confined_file(path, rel_probe) {
                             use std::io::Read;
                             let mut read_buf = Vec::new();
-                            if opened.read_to_end(&mut read_buf).is_ok() && read_buf == probe_bytes {
+                            if opened.read_to_end(&mut read_buf).is_ok() && read_buf == probe_bytes
+                            {
                                 // 2. Mandatory negative probe: verify that intermediate reparse points / symlinks
                                 // are strictly rejected by the parent-handle relative traversal per Spec §9.2.
                                 // If current process cannot create symlinks to test reparse rejection, fail-closed to ReadOnlyCompat.
                                 let link_sub = temp_sub.path().join("probe_link");
-                                match std::os::windows::fs::symlink_dir(temp_sub.path(), &link_sub) {
+                                match std::os::windows::fs::symlink_dir(temp_sub.path(), &link_sub)
+                                {
                                     Ok(_) => {
                                         let neg_rel = link_sub.join("probe.bin");
                                         if let Ok(rel_neg) = neg_rel.strip_prefix(path) {
@@ -207,7 +212,8 @@ fn probe_unix_security_grade(path: &Path) -> SecurityGrade {
             // SMB_SUPER_MAGIC = 0x517B
             // FUSE_SUPER_MAGIC = 0x65735546
             let f_type = statfs_buf.f_type as u64;
-            if f_type == 0x6969 || f_type == 0xFF534D42 || f_type == 0x517B || f_type == 0x65735546 {
+            if f_type == 0x6969 || f_type == 0xFF534D42 || f_type == 0x517B || f_type == 0x65735546
+            {
                 return SecurityGrade::ReadOnlyCompat;
             }
 
@@ -216,7 +222,10 @@ fn probe_unix_security_grade(path: &Path) -> SecurityGrade {
             // BTRFS_SUPER_MAGIC = 0x9123683E
             // XFS_SUPER_MAGIC = 0x58465342
             // TMPFS_MAGIC = 0x01021994
-            let is_supported_local = f_type == 0xEF53 || f_type == 0x9123683E || f_type == 0x58465342 || f_type == 0x01021994;
+            let is_supported_local = f_type == 0xEF53
+                || f_type == 0x9123683E
+                || f_type == 0x58465342
+                || f_type == 0x01021994;
             if !is_supported_local {
                 return SecurityGrade::ReadOnlyCompat;
             }
@@ -232,7 +241,13 @@ fn probe_unix_security_grade(path: &Path) -> SecurityGrade {
                 return SecurityGrade::ReadOnlyCompat;
             }
 
-            let ret = libc::syscall(sys_openat2, -1, std::ptr::null::<libc::c_char>(), std::ptr::null::<libc::c_void>(), 0usize);
+            let ret = libc::syscall(
+                sys_openat2,
+                -1,
+                std::ptr::null::<libc::c_char>(),
+                std::ptr::null::<libc::c_void>(),
+                0usize,
+            );
             if ret == -1 {
                 let err = std::io::Error::last_os_error();
                 if err.raw_os_error() == Some(libc::ENOSYS) {

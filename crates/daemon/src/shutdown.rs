@@ -1,5 +1,5 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Coordinates the strict ordered graceful shutdown protocol (Spec §24):
 /// 1. Stop accepting new IPC mutations.

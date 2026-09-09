@@ -18,7 +18,10 @@ fn setup_test_repo() -> (TempDir, ConstrainedGitRunner, String) {
         .run_git(repo_dir, &["config", "--local", "user.name", "Test User"])
         .unwrap();
     runner
-        .run_git(repo_dir, &["config", "--local", "user.email", "test@example.com"])
+        .run_git(
+            repo_dir,
+            &["config", "--local", "user.email", "test@example.com"],
+        )
         .unwrap();
     // Create initial commit
     let init_file = repo_dir.join("initial.txt");
@@ -59,7 +62,9 @@ fn test_detached_locked_worktree_and_recovery() {
     assert_eq!(managed.worktree_path, wt_dir);
 
     // Verify git recognizes the worktree as locked
-    let out = runner.run_git(repo_dir, &["worktree", "list", "--porcelain"]).unwrap();
+    let out = runner
+        .run_git(repo_dir, &["worktree", "list", "--porcelain"])
+        .unwrap();
     let out_str = String::from_utf8_lossy(&out);
     assert!(out_str.contains("locked"));
 
@@ -70,9 +75,16 @@ fn test_detached_locked_worktree_and_recovery() {
     // 2. Safe materialization: materialize initial.txt directly from object store
     let materializer = SafeObjectMaterializer::new(repo_dir);
     // Write a new blob to git object store
-    let new_blob_hash = materializer.write_blob_object(b"materialized bytes\n").unwrap();
+    let new_blob_hash = materializer
+        .write_blob_object(b"materialized bytes\n")
+        .unwrap();
     materializer
-        .materialize_blob(&wt_dir, Path::new("sub/file.txt"), &new_blob_hash, Some(0o644))
+        .materialize_blob(
+            &wt_dir,
+            Path::new("sub/file.txt"),
+            &new_blob_hash,
+            Some(0o644),
+        )
         .unwrap();
 
     assert_eq!(
@@ -116,7 +128,9 @@ fn test_temporary_index_commit_without_mutating_real_index() {
 
     // 2. Stage a new blob into Git object store and add to temporary index
     let materializer = SafeObjectMaterializer::new(repo_dir);
-    let blob_hash = materializer.write_blob_object(b"new feature content\n").unwrap();
+    let blob_hash = materializer
+        .write_blob_object(b"new feature content\n")
+        .unwrap();
     temp_index
         .add_blob(0o100644, &blob_hash, Path::new("src/feature.rs"))
         .unwrap();
@@ -146,14 +160,25 @@ fn test_temporary_index_commit_without_mutating_real_index() {
 
     // 5. CRITICAL VERIFICATION: The real repository's index and working directory are completely untouched!
     let real_status_after = runner.read_status_z(repo_dir).unwrap();
-    assert!(real_status_after.is_empty(), "Real repository status must remain 100% clean!");
+    assert!(
+        real_status_after.is_empty(),
+        "Real repository status must remain 100% clean!"
+    );
 
     let current_head = runner.read_head_commit(repo_dir).unwrap();
-    assert_eq!(current_head, head_commit, "Real HEAD must remain unchanged!");
-    assert!(!repo_dir.join("src/feature.rs").exists(), "Feature file must not exist in real working directory!");
+    assert_eq!(
+        current_head, head_commit,
+        "Real HEAD must remain unchanged!"
+    );
+    assert!(
+        !repo_dir.join("src/feature.rs").exists(),
+        "Feature file must not exist in real working directory!"
+    );
 
     // Verify the newly created commit is a valid Git commit object in the object database
-    let commit_obj = runner.run_git(repo_dir, &["cat-file", "-p", &new_commit_hash]).unwrap();
+    let commit_obj = runner
+        .run_git(repo_dir, &["cat-file", "-p", &new_commit_hash])
+        .unwrap();
     let commit_str = String::from_utf8_lossy(&commit_obj);
     assert!(commit_str.contains(&format!("tree {}", new_tree_hash)));
     assert!(commit_str.contains(&format!("parent {}", head_commit)));

@@ -13,8 +13,8 @@ pub fn handle_git(
     client_request_id: ClientRequestId,
     arguments: serde_json::Value,
 ) -> Result<serde_json::Value, AgentClientError> {
-    let args: GitArgs = serde_json::from_value(arguments)
-        .map_err(|e| AgentClientError::Daemon {
+    let args: GitArgs =
+        serde_json::from_value(arguments).map_err(|e| AgentClientError::Daemon {
             code: "INVALID_ARGUMENTS".to_string(),
             message: e.to_string(),
         })?;

@@ -41,11 +41,19 @@ WantedBy=default.target
 
     /// Default user systemd unit directory: `~/.config/systemd/user/`.
     pub fn default_unit_path(home_dir: &Path) -> PathBuf {
-        home_dir.join(".config").join("systemd").join("user").join(Self::SERVICE_NAME)
+        home_dir
+            .join(".config")
+            .join("systemd")
+            .join("user")
+            .join(Self::SERVICE_NAME)
     }
 
     /// Installs user service unit file.
-    pub fn install_unit(home_dir: &Path, daemon_bin: &Path, working_dir: &Path) -> Result<PathBuf, SystemdError> {
+    pub fn install_unit(
+        home_dir: &Path,
+        daemon_bin: &Path,
+        working_dir: &Path,
+    ) -> Result<PathBuf, SystemdError> {
         let unit_path = Self::default_unit_path(home_dir);
         if let Some(parent) = unit_path.parent() {
             fs::create_dir_all(parent)?;

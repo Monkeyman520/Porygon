@@ -15,8 +15,8 @@ pub fn handle_read_file(
     client_request_id: ClientRequestId,
     arguments: serde_json::Value,
 ) -> Result<serde_json::Value, AgentClientError> {
-    let args: ReadFileArgs = serde_json::from_value(arguments)
-        .map_err(|e| AgentClientError::Daemon {
+    let args: ReadFileArgs =
+        serde_json::from_value(arguments).map_err(|e| AgentClientError::Daemon {
             code: "INVALID_ARGUMENTS".to_string(),
             message: e.to_string(),
         })?;

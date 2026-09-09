@@ -84,14 +84,9 @@ pub struct ReadFileResponse {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteAction {
     /// Create a new file that must not currently exist.
-    Create {
-        content: Vec<u8>,
-        mode: Option<u32>,
-    },
+    Create { content: Vec<u8>, mode: Option<u32> },
     /// Replace the entire content of an existing file.
-    Replace {
-        content: Vec<u8>,
-    },
+    Replace { content: Vec<u8> },
     /// Apply patch: search for unique `search_content` and replace with `replacement`.
     Patch {
         search_content: Vec<u8>,
@@ -106,13 +101,9 @@ pub enum WriteAction {
         expected_target_token: VersionToken,
     },
     /// Change Unix mode / permissions.
-    ChangeMode {
-        new_mode: u32,
-    },
+    ChangeMode { new_mode: u32 },
     /// Change symlink target.
-    ChangeSymlink {
-        new_target: String,
-    },
+    ChangeSymlink { new_target: String },
 }
 
 /// Request for a single file mutation in write_file.
@@ -124,7 +115,11 @@ pub struct WriteFileItem {
 }
 
 impl WriteFileItem {
-    pub fn new(path: impl Into<PathBuf>, expected_before_token: VersionToken, action: WriteAction) -> Self {
+    pub fn new(
+        path: impl Into<PathBuf>,
+        expected_before_token: VersionToken,
+        action: WriteAction,
+    ) -> Self {
         Self {
             path: path.into(),
             expected_before_token,

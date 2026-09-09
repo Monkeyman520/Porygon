@@ -429,13 +429,17 @@ impl StateStoreWriter {
     /// Queries the current database epoch counter and nonce (Spec §18, §24, R28).
     pub fn get_database_epoch(&self) -> Result<(u64, String), StateStoreError> {
         let conn = self.open_reader()?;
-        let mut stmt = conn.prepare("SELECT epoch_counter, epoch_nonce FROM database_epoch WHERE id = 1")?;
+        let mut stmt =
+            conn.prepare("SELECT epoch_counter, epoch_nonce FROM database_epoch WHERE id = 1")?;
         let res: (i64, String) = stmt.query_row([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok((res.0 as u64, res.1))
     }
 
     /// Advances the monotonic database epoch counter with a new nonce via the serialized writer actor.
-    pub fn advance_database_epoch(&self, new_nonce: impl Into<String>) -> Result<u64, StateStoreError> {
+    pub fn advance_database_epoch(
+        &self,
+        new_nonce: impl Into<String>,
+    ) -> Result<u64, StateStoreError> {
         let (reply, rx) = channel();
         self.sender
             .send(DbCommand::AdvanceDatabaseEpoch {
@@ -447,7 +451,10 @@ impl StateStoreWriter {
     }
 
     /// Queries an operation record by OperationId.
-    pub fn get_operation(&self, operation_id: OperationId) -> Result<Option<crate::schema::OperationRecord>, StateStoreError> {
+    pub fn get_operation(
+        &self,
+        operation_id: OperationId,
+    ) -> Result<Option<crate::schema::OperationRecord>, StateStoreError> {
         let conn = self.open_reader()?;
         let mut stmt = conn.prepare(
             "SELECT operation_id, project_id, workspace_id, batch_id, client_request_id,
@@ -487,25 +494,39 @@ impl StateStoreWriter {
                 "CANCELLED" => domain::OperationState::Cancelled,
                 "UNKNOWN" => domain::OperationState::Unknown,
                 "RECOVERY_REQUIRED" => domain::OperationState::RecoveryRequired,
-                other => return Err(StateStoreError::MalformedRecord(format!("Unknown operation state: {other}"))),
+                other => {
+                    return Err(StateStoreError::MalformedRecord(format!(
+                        "Unknown operation state: {other}"
+                    )));
+                }
             };
 
             let operation_id = uuid::Uuid::parse_str(&op_id_str)
                 .map(OperationId::from_uuid)
-                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid operation_id UUID: {e}")))?;
+                .map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid operation_id UUID: {e}"))
+                })?;
             let project_id = uuid::Uuid::parse_str(&proj_id_str)
                 .map(ProjectId::from_uuid)
-                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}")))?;
+                .map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}"))
+                })?;
             let workspace_id = match ws_id_str {
-                Some(s) => Some(uuid::Uuid::parse_str(&s).map(WorkspaceId::from_uuid).map_err(|e| {
-                    StateStoreError::MalformedRecord(format!("Invalid workspace_id UUID: {e}"))
-                })?),
+                Some(s) => Some(
+                    uuid::Uuid::parse_str(&s)
+                        .map(WorkspaceId::from_uuid)
+                        .map_err(|e| {
+                            StateStoreError::MalformedRecord(format!(
+                                "Invalid workspace_id UUID: {e}"
+                            ))
+                        })?,
+                ),
                 None => None,
             };
             let batch_id = match b_id_str {
-                Some(s) => Some(uuid::Uuid::parse_str(&s).map(BatchId::from_uuid).map_err(|e| {
-                    StateStoreError::MalformedRecord(format!("Invalid batch_id UUID: {e}"))
-                })?),
+                Some(s) => Some(uuid::Uuid::parse_str(&s).map(BatchId::from_uuid).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid batch_id UUID: {e}")),
+                )?),
                 None => None,
             };
 
@@ -554,7 +575,9 @@ impl StateStoreWriter {
             let op_id_str: String = r.get(0)?;
             let op_id = uuid::Uuid::parse_str(&op_id_str)
                 .map(OperationId::from_uuid)
-                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid operation_id UUID: {e}")))?;
+                .map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid operation_id UUID: {e}"))
+                })?;
             self.get_operation(op_id)
         } else {
             Ok(None)
@@ -562,7 +585,10 @@ impl StateStoreWriter {
     }
 
     /// Queries a batch record by BatchId.
-    pub fn get_batch(&self, batch_id: BatchId) -> Result<Option<crate::schema::BatchRecord>, StateStoreError> {
+    pub fn get_batch(
+        &self,
+        batch_id: BatchId,
+    ) -> Result<Option<crate::schema::BatchRecord>, StateStoreError> {
         let conn = self.open_reader()?;
         let mut stmt = conn.prepare(
             "SELECT batch_id, workspace_id, project_id, state, base_commit_hash, head_revision, created_at, updated_at
@@ -591,18 +617,28 @@ impl StateStoreWriter {
                 "ABORTED_QUOTA" => domain::BatchState::AbortedQuota,
                 "CONFLICTED" => domain::BatchState::Conflicted,
                 "RECOVERY_REQUIRED" => domain::BatchState::RecoveryRequired,
-                other => return Err(StateStoreError::MalformedRecord(format!("Unknown batch state: {other}"))),
+                other => {
+                    return Err(StateStoreError::MalformedRecord(format!(
+                        "Unknown batch state: {other}"
+                    )));
+                }
             };
 
             let batch_id = uuid::Uuid::parse_str(&b_id_str)
                 .map(BatchId::from_uuid)
-                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid batch_id UUID: {e}")))?;
+                .map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid batch_id UUID: {e}"))
+                })?;
             let workspace_id = uuid::Uuid::parse_str(&ws_id_str)
                 .map(WorkspaceId::from_uuid)
-                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid workspace_id UUID: {e}")))?;
+                .map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid workspace_id UUID: {e}"))
+                })?;
             let project_id = uuid::Uuid::parse_str(&proj_id_str)
                 .map(ProjectId::from_uuid)
-                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}")))?;
+                .map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}"))
+                })?;
 
             Ok(Some(crate::schema::BatchRecord {
                 batch_id,
@@ -1068,7 +1104,9 @@ fn run_writer_loop(
                         .unwrap_or_default();
 
                     // If changes are present and expected_parent_revision is specified, perform CAS on batch head_revision
-                    if let (Some(first_change), Some(expected_rev)) = (changes.first(), expected_parent_revision) {
+                    if let (Some(first_change), Some(expected_rev)) =
+                        (changes.first(), expected_parent_revision)
+                    {
                         let batch_id = first_change.batch_id;
                         let current_rev: u64 = tx.query_row(
                             "SELECT head_revision FROM batches WHERE batch_id = ?1",
@@ -1084,7 +1122,11 @@ fn run_writer_loop(
                             });
                         }
 
-                        let max_seq = changes.iter().map(|c| c.sequence).max().unwrap_or(expected_rev);
+                        let max_seq = changes
+                            .iter()
+                            .map(|c| c.sequence)
+                            .max()
+                            .unwrap_or(expected_rev);
                         let rows_updated = tx.execute(
                             "UPDATE batches SET head_revision = ?1, updated_at = ?2 WHERE batch_id = ?3 AND head_revision = ?4",
                             params![max_seq, now, batch_id.to_string(), expected_rev],
@@ -1181,7 +1223,9 @@ fn run_writer_loop(
                     )?;
 
                     // 2. Atomically insert all baseline entries in the exact same transaction
-                    for (rel_path, blob_digest, size_bytes, is_untracked, requires_approval) in entries {
+                    for (rel_path, blob_digest, size_bytes, is_untracked, requires_approval) in
+                        entries
+                    {
                         tx.execute(
                             "INSERT INTO baseline_entries 
                              (batch_id, project_id, workspace_id, relative_path, blob_digest, size_bytes, is_untracked, requires_approval, created_at)
@@ -1214,7 +1258,8 @@ fn run_writer_loop(
                         "UPDATE database_epoch SET epoch_counter = epoch_counter + 1, epoch_nonce = ?1, updated_at = ?2 WHERE id = 1",
                         params![nonce, now],
                     )?;
-                    let mut stmt = conn.prepare("SELECT epoch_counter FROM database_epoch WHERE id = 1")?;
+                    let mut stmt =
+                        conn.prepare("SELECT epoch_counter FROM database_epoch WHERE id = 1")?;
                     let counter: i64 = stmt.query_row([], |r| r.get(0))?;
                     Ok(counter as u64)
                 })();

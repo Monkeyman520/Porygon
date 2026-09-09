@@ -68,7 +68,9 @@ impl PolicyValidator {
             }
         }
 
-        if let (Some(ec_charset), Some(git_enc)) = (ec_props.charset, &git_attrs.working_tree_encoding) {
+        if let (Some(ec_charset), Some(git_enc)) =
+            (ec_props.charset, &git_attrs.working_tree_encoding)
+        {
             let ec_str = format!("{:?}", ec_charset).to_lowercase();
             let git_str = git_enc.to_lowercase();
             let compatible = ec_str.replace('-', "") == git_str.replace('-', "");

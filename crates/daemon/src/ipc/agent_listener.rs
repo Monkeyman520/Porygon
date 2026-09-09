@@ -1,7 +1,7 @@
 use crate::coordinator::DaemonCoordinator;
 use crate::ipc::agent_dispatcher::AgentRpcDispatcher;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use thiserror::Error;
 

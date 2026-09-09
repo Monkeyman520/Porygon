@@ -2,11 +2,11 @@ use crate::file_tools::{
     ReadFileRequest, ReadFileResponse, VersionToken, WriteAction, WriteFileItem, is_binary_content,
     slice_content,
 };
-use crate::vfs::{BatchVfs, FileVfsEntry, VfsError, normalize_relative_path, path_equals_case_aware};
-use content_store::{BlobStore, CrossStoreCoordinator, EncryptedEnvelope, PreparedMutation};
-use domain::{
-    ChangeBlob, ChangeBlobId, ChangeType, FileMetadata, OperationId,
+use crate::vfs::{
+    BatchVfs, FileVfsEntry, VfsError, normalize_relative_path, path_equals_case_aware,
 };
+use content_store::{BlobStore, CrossStoreCoordinator, EncryptedEnvelope, PreparedMutation};
+use domain::{ChangeBlob, ChangeBlobId, ChangeType, FileMetadata, OperationId};
 use state_store::StateStoreWriter;
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -50,11 +50,9 @@ impl BatchHeadCommitter {
             .ok_or_else(|| VfsError::FileNotFound(normalized.clone()))?;
 
         // Decrypt file content from blob store
-        let plaintext = self.blob_store.get_blob(
-            vfs.project_id(),
-            &self.encryption_key,
-            &entry.blob_digest,
-        )?;
+        let plaintext =
+            self.blob_store
+                .get_blob(vfs.project_id(), &self.encryption_key, &entry.blob_digest)?;
 
         let is_binary = is_binary_content(&plaintext);
         let (content, total_lines, truncated) = slice_content(
@@ -145,13 +143,14 @@ impl BatchHeadCommitter {
                     if existing_entry.is_some() {
                         return Err(VfsError::FileAlreadyExists(norm_path));
                     }
-                    let (effective_bytes, format_source) = if let Some(ref policy) = self.text_policy {
-                        let dec = policy.resolve(&norm_path, content, None)?;
-                        let bytes = policy.apply_format(&dec, content, true)?;
-                        (bytes, Some(dec.eol_source.as_str().to_string()))
-                    } else {
-                        (content.clone(), None)
-                    };
+                    let (effective_bytes, format_source) =
+                        if let Some(ref policy) = self.text_policy {
+                            let dec = policy.resolve(&norm_path, content, None)?;
+                            let bytes = policy.apply_format(&dec, content, true)?;
+                            (bytes, Some(dec.eol_source.as_str().to_string()))
+                        } else {
+                            (content.clone(), None)
+                        };
 
                     let m = mode.unwrap_or(0o644);
                     let after_meta = FileMetadata {
@@ -219,7 +218,9 @@ impl BatchHeadCommitter {
                         .as_ref()
                         .ok_or_else(|| VfsError::FileNotFound(norm_path.clone()))?;
 
-                    let (effective_bytes, format_source) = if let Some(ref policy) = self.text_policy {
+                    let (effective_bytes, format_source) = if let Some(ref policy) =
+                        self.text_policy
+                    {
                         let dec = policy.resolve(&norm_path, content, before_bytes.as_deref())?;
                         let bytes = policy.apply_format(&dec, content, true)?;
                         (bytes, Some(dec.eol_source.as_str().to_string()))
@@ -332,20 +333,21 @@ impl BatchHeadCommitter {
                         .windows(search_len)
                         .position(|w| w == search_content.as_slice())
                         .unwrap();
-                    let mut new_bytes = Vec::with_capacity(
-                        current_bytes.len() - search_len + replacement.len(),
-                    );
+                    let mut new_bytes =
+                        Vec::with_capacity(current_bytes.len() - search_len + replacement.len());
                     new_bytes.extend_from_slice(&current_bytes[..match_idx]);
                     new_bytes.extend_from_slice(replacement);
                     new_bytes.extend_from_slice(&current_bytes[match_idx + search_len..]);
 
-                    let (effective_bytes, format_source) = if let Some(ref policy) = self.text_policy {
-                        let dec = policy.resolve(&norm_path, &new_bytes, before_bytes.as_deref())?;
-                        let bytes = policy.apply_format(&dec, &new_bytes, false)?;
-                        (bytes, Some(dec.eol_source.as_str().to_string()))
-                    } else {
-                        (new_bytes, None)
-                    };
+                    let (effective_bytes, format_source) =
+                        if let Some(ref policy) = self.text_policy {
+                            let dec =
+                                policy.resolve(&norm_path, &new_bytes, before_bytes.as_deref())?;
+                            let bytes = policy.apply_format(&dec, &new_bytes, false)?;
+                            (bytes, Some(dec.eol_source.as_str().to_string()))
+                        } else {
+                            (new_bytes, None)
+                        };
 
                     let m = before_metadata.as_ref().map(|bm| bm.mode).unwrap_or(0o644);
                     let after_meta = FileMetadata {
@@ -658,8 +660,12 @@ impl BatchHeadCommitter {
         let coordinator =
             CrossStoreCoordinator::new(self.blob_store.clone(), self.state_store.clone());
 
-        let committed = coordinator
-            .commit_prepared_mutations(vfs.batch_id(), operation_id, Some(parent_rev), &prepared_mutations)?;
+        let committed = coordinator.commit_prepared_mutations(
+            vfs.batch_id(),
+            operation_id,
+            Some(parent_rev),
+            &prepared_mutations,
+        )?;
         // Advance in-memory VFS view to reflect committed batch-head state
         vfs.files = sim_files;
         vfs.current_head_sequence = next_seq;

@@ -1,7 +1,5 @@
 use domain::ChangeType;
-use publisher::{
-    ApprovalError, CanonicalReviewArtifact, CanonicalReviewItem, HumanApprovalRecord,
-};
+use publisher::{ApprovalError, CanonicalReviewArtifact, CanonicalReviewItem, HumanApprovalRecord};
 use std::path::PathBuf;
 
 #[test]
@@ -24,7 +22,8 @@ fn test_approval_invalidation_on_artifact_or_policy_mutation() {
         is_truncated: false,
     };
 
-    let artifact1 = CanonicalReviewArtifact::new("batch-1", "proj-1", "/root", 1, vec![item1.clone()]);
+    let artifact1 =
+        CanonicalReviewArtifact::new("batch-1", "proj-1", "/root", 1, vec![item1.clone()]);
     let digest1 = artifact1.compute_artifact_digest();
 
     let approval = HumanApprovalRecord::new(
@@ -61,7 +60,8 @@ fn test_approval_invalidation_on_artifact_or_policy_mutation() {
     // 3. Material truncation denial: artifact has truncated content without explicit human acknowledgement
     let mut item_trunc = item1.clone();
     item_trunc.is_truncated = true;
-    let artifact_trunc = CanonicalReviewArtifact::new("batch-1", "proj-1", "/root", 1, vec![item_trunc]);
+    let artifact_trunc =
+        CanonicalReviewArtifact::new("batch-1", "proj-1", "/root", 1, vec![item_trunc]);
     let digest_trunc = artifact_trunc.compute_artifact_digest();
 
     let approval_no_ack = HumanApprovalRecord::new(
@@ -74,7 +74,10 @@ fn test_approval_invalidation_on_artifact_or_policy_mutation() {
         false, // NOT explicitly acknowledged
     );
     let err_trunc = approval_no_ack.validate(&digest_trunc, true).unwrap_err();
-    assert!(matches!(err_trunc, ApprovalError::TruncatedUndisplayedContent));
+    assert!(matches!(
+        err_trunc,
+        ApprovalError::TruncatedUndisplayedContent
+    ));
 
     // Explicit acknowledgement permits approval of truncated/binary artifacts
     let approval_ack = HumanApprovalRecord::new(

@@ -35,8 +35,14 @@ fn test_disconnect_survival_and_eof() {
     let blob_dir = temp_dir.path().join("blobs");
     std::fs::create_dir_all(&blob_dir).unwrap();
 
-    let state_writer = Arc::new(state_store::StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
-    let coordinator = Arc::new(daemon::DaemonCoordinator::new(state_writer.clone(), &blob_dir, 10, 10));
+    let state_writer =
+        Arc::new(state_store::StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
+    let coordinator = Arc::new(daemon::DaemonCoordinator::new(
+        state_writer.clone(),
+        &blob_dir,
+        10,
+        10,
+    ));
 
     let project_id = ProjectId::new_v7();
     let workspace_id = WorkspaceId::new_v7();
@@ -64,7 +70,9 @@ fn test_disconnect_survival_and_eof() {
     let endpoint_name = format!("/tmp/porygon_agent_test_{}.sock", uuid::Uuid::now_v7());
 
     let endpoint_clone = endpoint_name.clone();
-    let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(coordinator.clone()));
+    let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+        coordinator.clone(),
+    ));
     let dispatcher_clone = dispatcher.clone();
 
     let server_handle = thread::spawn(move || {
@@ -110,7 +118,9 @@ fn test_disconnect_survival_and_eof() {
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"monty\",\"arguments\":{\"code\":\"def transform(): pass\"}}}\n"
     );
     let mut out1 = Vec::new();
-    adapter1.run_stdio(Cursor::new(input1.as_bytes()), &mut out1).unwrap();
+    adapter1
+        .run_stdio(Cursor::new(input1.as_bytes()), &mut out1)
+        .unwrap();
 
     let out_str1 = String::from_utf8(out1).unwrap();
     let lines1: Vec<&str> = out_str1.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -148,7 +158,9 @@ fn test_disconnect_survival_and_eof() {
         "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"batch\",\"arguments\":{\"action\":\"status\"}}}\n"
     );
     let mut out2 = Vec::new();
-    adapter2.run_stdio(Cursor::new(input2.as_bytes()), &mut out2).unwrap();
+    adapter2
+        .run_stdio(Cursor::new(input2.as_bytes()), &mut out2)
+        .unwrap();
 
     let out_str2 = String::from_utf8(out2).unwrap();
     let lines2: Vec<&str> = out_str2.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -174,8 +186,14 @@ fn test_disconnect_while_long_running_worker_executes_acceptance() {
     let blob_dir = temp_dir.path().join("blobs");
     std::fs::create_dir_all(&blob_dir).unwrap();
 
-    let state_writer = Arc::new(state_store::StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
-    let coordinator = Arc::new(daemon::DaemonCoordinator::new(state_writer.clone(), &blob_dir, 10, 10));
+    let state_writer =
+        Arc::new(state_store::StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
+    let coordinator = Arc::new(daemon::DaemonCoordinator::new(
+        state_writer.clone(),
+        &blob_dir,
+        10,
+        10,
+    ));
 
     let project_id = ProjectId::new_v7();
     let workspace_id = WorkspaceId::new_v7();
@@ -203,7 +221,9 @@ fn test_disconnect_while_long_running_worker_executes_acceptance() {
     let endpoint_name = format!("/tmp/porygon_agent_test_{}.sock", uuid::Uuid::now_v7());
 
     let endpoint_clone = endpoint_name.clone();
-    let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(coordinator.clone()));
+    let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+        coordinator.clone(),
+    ));
     let dispatcher_clone = dispatcher.clone();
 
     let server_handle = thread::spawn(move || {
@@ -281,7 +301,9 @@ fn test_disconnect_while_long_running_worker_executes_acceptance() {
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"monty\",\"arguments\":{\"code\":\"def heavy_transform(): pass\"}}}\n"
     );
     let mut out1 = Vec::new();
-    adapter1.run_stdio(Cursor::new(input1.as_bytes()), &mut out1).unwrap();
+    adapter1
+        .run_stdio(Cursor::new(input1.as_bytes()), &mut out1)
+        .unwrap();
 
     let out_str1 = String::from_utf8(out1).unwrap();
     let lines1: Vec<&str> = out_str1.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -313,7 +335,9 @@ fn test_disconnect_while_long_running_worker_executes_acceptance() {
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"batch\",\"arguments\":{\"action\":\"status\"}}}\n"
     );
     let mut out2 = Vec::new();
-    adapter2.run_stdio(Cursor::new(input2.as_bytes()), &mut out2).unwrap();
+    adapter2
+        .run_stdio(Cursor::new(input2.as_bytes()), &mut out2)
+        .unwrap();
 
     let out_str2 = String::from_utf8(out2).unwrap();
     let lines2: Vec<&str> = out_str2.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -321,7 +345,12 @@ fn test_disconnect_while_long_running_worker_executes_acceptance() {
 
     let op_record = coordinator.query_operation(op_id).unwrap().unwrap();
     assert_eq!(op_record.state, domain::OperationState::Succeeded);
-    assert!(op_record.result_json.unwrap().contains("monty_transformed_ast"));
+    assert!(
+        op_record
+            .result_json
+            .unwrap()
+            .contains("monty_transformed_ast")
+    );
 
     let _ = server_handle.join();
 }
@@ -336,8 +365,14 @@ fn test_idempotent_retry_with_same_client_request_id_acceptance() {
     let blob_dir = temp_dir.path().join("blobs");
     std::fs::create_dir_all(&blob_dir).unwrap();
 
-    let state_writer = Arc::new(state_store::StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
-    let coordinator = Arc::new(daemon::DaemonCoordinator::new(state_writer.clone(), &blob_dir, 10, 10));
+    let state_writer =
+        Arc::new(state_store::StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
+    let coordinator = Arc::new(daemon::DaemonCoordinator::new(
+        state_writer.clone(),
+        &blob_dir,
+        10,
+        10,
+    ));
 
     let project_id = ProjectId::new_v7();
     let workspace_id = WorkspaceId::new_v7();
@@ -365,7 +400,9 @@ fn test_idempotent_retry_with_same_client_request_id_acceptance() {
     let endpoint_name = format!("/tmp/porygon_agent_test_{}.sock", uuid::Uuid::now_v7());
 
     let endpoint_clone = endpoint_name.clone();
-    let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(coordinator.clone()));
+    let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+        coordinator.clone(),
+    ));
     let dispatcher_clone = dispatcher.clone();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
     let server_handle = thread::spawn(move || {

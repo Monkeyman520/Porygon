@@ -65,9 +65,18 @@ impl ApprovalCommand {
                     vec!["Approval ID".to_string(), approval.approval_id.clone()],
                     vec!["Batch ID".to_string(), approval.batch_id.clone()],
                     vec!["Principal".to_string(), approval.user_principal.clone()],
-                    vec!["Artifact Digest".to_string(), approval.canonical_artifact_digest.clone()],
-                    vec!["Manifest Digest".to_string(), approval.manifest_digest.clone()],
-                    vec!["Truncation Ack".to_string(), approval.explicit_truncation_acknowledged.to_string()],
+                    vec![
+                        "Artifact Digest".to_string(),
+                        approval.canonical_artifact_digest.clone(),
+                    ],
+                    vec![
+                        "Manifest Digest".to_string(),
+                        approval.manifest_digest.clone(),
+                    ],
+                    vec![
+                        "Truncation Ack".to_string(),
+                        approval.explicit_truncation_acknowledged.to_string(),
+                    ],
                     vec!["Expires At".to_string(), approval.expires_at.to_string()],
                 ];
                 render_table(&headers, &rows)

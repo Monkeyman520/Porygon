@@ -10,11 +10,10 @@ pub enum ApprovalError {
         expires_at: String,
     },
     #[error("Approval artifact digest mismatch: expected {expected}, actual {actual}")]
-    ArtifactMismatch {
-        expected: String,
-        actual: String,
-    },
-    #[error("Approval rejected: material content is truncated or unrendered without explicit acknowledgement")]
+    ArtifactMismatch { expected: String, actual: String },
+    #[error(
+        "Approval rejected: material content is truncated or unrendered without explicit acknowledgement"
+    )]
     TruncatedUndisplayedContent,
     #[error("Approval revoked at {0}")]
     Revoked(String),

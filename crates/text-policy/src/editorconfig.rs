@@ -1,5 +1,5 @@
-use ec4rs::property::{Charset, EndOfLine};
 use ec4rs::PropertiesSource;
+use ec4rs::property::{Charset, EndOfLine};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -39,10 +39,18 @@ impl EditorConfigResolver {
     /// Resolves EditorConfig properties for target file path, strictly clamped at workspace_root.
     /// Traversal collects `.editorconfig` files from target path up to (and including) workspace_root,
     /// stopping immediately if root = true is encountered or when reaching workspace_root.
-    pub fn resolve_for_path(&self, relative_path: &Path) -> Result<EditorConfigProperties, EditorConfigError> {
+    pub fn resolve_for_path(
+        &self,
+        relative_path: &Path,
+    ) -> Result<EditorConfigProperties, EditorConfigError> {
         // Prevent path traversal escape (e.g. `../../foo`)
         for component in relative_path.components() {
-            if matches!(component, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)) {
+            if matches!(
+                component,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            ) {
                 return Err(EditorConfigError::Parse(format!(
                     "Path traverses outside workspace root: {}",
                     relative_path.display()
@@ -65,7 +73,11 @@ impl EditorConfigResolver {
                     content.lines().any(|l| {
                         let trimmed = l.trim();
                         trimmed.starts_with("root")
-                            && trimmed.split('=').nth(1).map(|v| v.trim().eq_ignore_ascii_case("true")).unwrap_or(false)
+                            && trimmed
+                                .split('=')
+                                .nth(1)
+                                .map(|v| v.trim().eq_ignore_ascii_case("true"))
+                                .unwrap_or(false)
                     })
                 } else {
                     false
@@ -106,9 +118,10 @@ impl EditorConfigResolver {
 
         // Extract properties
         let eol = props.get::<EndOfLine>().ok();
-        let newline = props.get::<ec4rs::property::FinalNewline>().ok().map(|fnl| {
-            matches!(fnl, ec4rs::property::FinalNewline::Value(true))
-        });
+        let newline = props
+            .get::<ec4rs::property::FinalNewline>()
+            .ok()
+            .map(|fnl| matches!(fnl, ec4rs::property::FinalNewline::Value(true)));
         let charset = props.get::<Charset>().ok();
 
         Ok(EditorConfigProperties {

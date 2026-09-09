@@ -14,10 +14,7 @@ pub enum AuthError {
     #[error("OS peer validation failed: {0}")]
     PeerValidationFailed(String),
     #[error("Unauthorized method '{method}' on role {role:?}")]
-    UnauthorizedMethod {
-        method: String,
-        role: EndpointRole,
-    },
+    UnauthorizedMethod { method: String, role: EndpointRole },
 }
 
 /// The physical endpoint role determined at OS connection creation (Spec §4, §20).

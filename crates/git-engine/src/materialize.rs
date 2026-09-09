@@ -30,7 +30,9 @@ impl SafeObjectMaterializer {
 
     /// Reads raw object bytes directly from the Git object database using plumbing `cat-file -p`.
     pub fn read_blob_bytes(&self, object_id: &str) -> Result<Vec<u8>, MaterializeError> {
-        let out = self.git_runner.run_git(&self.repo_dir, &["cat-file", "blob", object_id])?;
+        let out = self
+            .git_runner
+            .run_git(&self.repo_dir, &["cat-file", "blob", object_id])?;
         Ok(out)
     }
 
@@ -90,7 +92,9 @@ impl SafeObjectMaterializer {
         )?;
         let hash = String::from_utf8_lossy(&out).trim().to_string();
         if hash.len() < 40 {
-            return Err(MaterializeError::InvalidObject(format!("Invalid blob hash: {hash}")));
+            return Err(MaterializeError::InvalidObject(format!(
+                "Invalid blob hash: {hash}"
+            )));
         }
         Ok(hash)
     }

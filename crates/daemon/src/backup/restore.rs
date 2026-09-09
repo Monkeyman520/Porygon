@@ -16,18 +16,21 @@ pub enum RestoreError {
     KeyWrap(#[from] crate::backup::key_wrap::KeyWrapError),
     #[error("SQLite error during restore: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("Database epoch mismatch or rollback detected: manifest epoch {manifest_epoch}, db epoch {db_epoch}")]
-    EpochRollbackDetected {
-        manifest_epoch: u64,
-        db_epoch: u64,
-    },
-    #[error("Tamper detected: file '{path}' checksum mismatch (expected {expected}, actual {actual})")]
+    #[error(
+        "Database epoch mismatch or rollback detected: manifest epoch {manifest_epoch}, db epoch {db_epoch}"
+    )]
+    EpochRollbackDetected { manifest_epoch: u64, db_epoch: u64 },
+    #[error(
+        "Tamper detected: file '{path}' checksum mismatch (expected {expected}, actual {actual})"
+    )]
     FileTampered {
         path: String,
         expected: String,
         actual: String,
     },
-    #[error("Audit hash chain verification failed at sequence {sequence}: expected {expected}, computed {actual}")]
+    #[error(
+        "Audit hash chain verification failed at sequence {sequence}: expected {expected}, computed {actual}"
+    )]
     AuditChainBroken {
         sequence: u64,
         expected: String,
@@ -60,8 +63,9 @@ impl BackupRestorer {
         // 1. Read and deserialize manifest
         let manifest_path = backup_source_dir.join("manifest.json");
         let manifest_bytes = fs::read(&manifest_path)?;
-        let manifest: BackupManifest = serde_json::from_slice(&manifest_bytes)
-            .map_err(|e| RestoreError::Manifest(crate::backup::manifest::ManifestError::Serialization(e)))?;
+        let manifest: BackupManifest = serde_json::from_slice(&manifest_bytes).map_err(|e| {
+            RestoreError::Manifest(crate::backup::manifest::ManifestError::Serialization(e))
+        })?;
 
         // 2. Verify manifest cryptographic signature
         manifest.verify_signature(signing_key)?;
@@ -86,8 +90,10 @@ impl BackupRestorer {
         // 5. Open quarantine SQLite connection and verify database epoch
         {
             let conn = rusqlite::Connection::open(&sqlite_quarantine_dst)?;
-            let mut stmt = conn.prepare("SELECT epoch_counter, epoch_nonce FROM database_epoch WHERE id = 1")?;
-            let (db_epoch, db_nonce): (i64, String) = stmt.query_row([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut stmt =
+                conn.prepare("SELECT epoch_counter, epoch_nonce FROM database_epoch WHERE id = 1")?;
+            let (db_epoch, db_nonce): (i64, String) =
+                stmt.query_row([], |r| Ok((r.get(0)?, r.get(1)?)))?;
 
             if db_epoch as u64 != manifest.database_epoch {
                 return Err(RestoreError::EpochRollbackDetected {
@@ -128,7 +134,13 @@ impl BackupRestorer {
                     });
                 }
 
-                let computed_hash = compute_event_hash(audit_hmac_key, &prev_expected_hash, seq, &event_type, &payload);
+                let computed_hash = compute_event_hash(
+                    audit_hmac_key,
+                    &prev_expected_hash,
+                    seq,
+                    &event_type,
+                    &payload,
+                );
                 if stored_hash != computed_hash {
                     return Err(RestoreError::AuditChainBroken {
                         sequence: seq,
@@ -144,7 +156,10 @@ impl BackupRestorer {
             if manifest.audit_checkpoint_sequence > 0 {
                 if prev_expected_hash != manifest.audit_checkpoint_hash {
                     return Err(RestoreError::FileTampered {
-                        path: format!("audit_checkpoint_seq_{}", manifest.audit_checkpoint_sequence),
+                        path: format!(
+                            "audit_checkpoint_seq_{}",
+                            manifest.audit_checkpoint_sequence
+                        ),
                         expected: manifest.audit_checkpoint_hash.clone(),
                         actual: prev_expected_hash,
                     });

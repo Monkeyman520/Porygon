@@ -54,11 +54,16 @@ impl PublishRecoveryCoordinator {
                     if let Some(ref tp) = record.temporary_path {
                         let _ = fs::remove_file(tp);
                     }
-                    let _ = PublishJournal::update_step(db_conn, &record.journal_id, FilePublishStep::CleanedUp);
+                    let _ = PublishJournal::update_step(
+                        db_conn,
+                        &record.journal_id,
+                        FilePublishStep::CleanedUp,
+                    );
                 }
 
                 PublishJournal::record_barrier(db_conn, batch_id, "PUBLISHED")?;
-                self.state_store.update_batch_state(batch_id, BatchState::Published)?;
+                self.state_store
+                    .update_batch_state(batch_id, BatchState::Published)?;
                 Ok("ROLLED_FORWARD".to_string())
             }
 
@@ -84,11 +89,16 @@ impl PublishRecoveryCoordinator {
                     if let Some(ref tp) = record.temporary_path {
                         let _ = fs::remove_file(tp);
                     }
-                    let _ = PublishJournal::update_step(db_conn, &record.journal_id, FilePublishStep::RolledBack);
+                    let _ = PublishJournal::update_step(
+                        db_conn,
+                        &record.journal_id,
+                        FilePublishStep::RolledBack,
+                    );
                 }
 
                 PublishJournal::record_barrier(db_conn, batch_id, "ROLLED_BACK")?;
-                self.state_store.update_batch_state(batch_id, BatchState::Open)?;
+                self.state_store
+                    .update_batch_state(batch_id, BatchState::Open)?;
                 Ok("ROLLED_BACK".to_string())
             }
 

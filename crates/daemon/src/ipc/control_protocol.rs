@@ -31,7 +31,12 @@ pub struct ControlRpcError {
 }
 
 impl ControlRpcResponse {
-    pub fn ok(id: impl Into<String>, operation_id: OperationId, state: OperationState, result: Option<serde_json::Value>) -> Self {
+    pub fn ok(
+        id: impl Into<String>,
+        operation_id: OperationId,
+        state: OperationState,
+        result: Option<serde_json::Value>,
+    ) -> Self {
         Self {
             id: id.into(),
             success: true,

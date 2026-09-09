@@ -17,10 +17,7 @@ pub enum CursorError {
     #[error("Base64 decoding error: {0}")]
     Base64(String),
     #[error("Cursor authorization scope mismatch: expected {expected}, actual {actual}")]
-    ScopeMismatch {
-        expected: String,
-        actual: String,
-    },
+    ScopeMismatch { expected: String, actual: String },
 }
 
 /// Cryptographically MACed query cursor binding query filters, sort order, schema, authorization scope, and event sequence watermark (Spec §5.1, §22).

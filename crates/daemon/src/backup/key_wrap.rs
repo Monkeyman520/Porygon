@@ -42,7 +42,8 @@ impl WrappedKeyBundle {
             .map_err(|e| KeyWrapError::Encryption(e.to_string()))?;
 
         let mut nonce_bytes = [0u8; 12];
-        getrandom::getrandom(&mut nonce_bytes).map_err(|e| KeyWrapError::Encryption(e.to_string()))?;
+        getrandom::getrandom(&mut nonce_bytes)
+            .map_err(|e| KeyWrapError::Encryption(e.to_string()))?;
         let nonce = Nonce::from_slice(&nonce_bytes);
 
         let ciphertext = cipher
@@ -61,8 +62,10 @@ impl WrappedKeyBundle {
     /// Unwraps the master keys using the recovery passphrase.
     pub fn unwrap_keys(&self, passphrase: &str) -> Result<Vec<u8>, KeyWrapError> {
         let salt = hex::decode(&self.kdf_salt_hex).map_err(|e| KeyWrapError::Kdf(e.to_string()))?;
-        let nonce_bytes = hex::decode(&self.nonce_hex).map_err(|e| KeyWrapError::Kdf(e.to_string()))?;
-        let ciphertext = hex::decode(&self.wrapped_keys_hex).map_err(|e| KeyWrapError::Kdf(e.to_string()))?;
+        let nonce_bytes =
+            hex::decode(&self.nonce_hex).map_err(|e| KeyWrapError::Kdf(e.to_string()))?;
+        let ciphertext =
+            hex::decode(&self.wrapped_keys_hex).map_err(|e| KeyWrapError::Kdf(e.to_string()))?;
 
         let derived_key = derive_passphrase_key(passphrase, &salt, self.kdf_iterations);
 

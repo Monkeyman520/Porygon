@@ -40,18 +40,30 @@ impl GitAttributesResolver {
     }
 
     /// Resolves effective git attributes for a path using `git check-attr -z`.
-    pub fn resolve_for_path(&self, relative_path: &Path) -> Result<GitAttributes, GitAttributesError> {
+    pub fn resolve_for_path(
+        &self,
+        relative_path: &Path,
+    ) -> Result<GitAttributes, GitAttributesError> {
         let path_str = relative_path.to_string_lossy();
 
         // 1. Query path attributes (if inside git repo)
         let out = match self.git_runner.run_git(
             &self.workspace_root,
-            &["check-attr", "-z", "eol", "text", "working-tree-encoding", "--", &path_str],
+            &[
+                "check-attr",
+                "-z",
+                "eol",
+                "text",
+                "working-tree-encoding",
+                "--",
+                &path_str,
+            ],
         ) {
             Ok(bytes) => bytes,
-            Err(GitError::CommandFailed { code: Some(128), stderr })
-                if stderr.contains("not a git repository") =>
-            {
+            Err(GitError::CommandFailed {
+                code: Some(128),
+                stderr,
+            }) if stderr.contains("not a git repository") => {
                 // When outside a git repository, git check-attr exits 128 with "not a git repository"
                 return Ok(GitAttributes::default());
             }
@@ -71,7 +83,11 @@ impl GitAttributesResolver {
         }
 
         let eol = attrs_map.get("eol").and_then(|v| {
-            if v == "unspecified" || v == "unset" { None } else { Some(v.clone()) }
+            if v == "unspecified" || v == "unset" {
+                None
+            } else {
+                Some(v.clone())
+            }
         });
 
         let text = attrs_map.get("text").and_then(|v| {
@@ -86,7 +102,11 @@ impl GitAttributesResolver {
         });
 
         let working_tree_encoding = attrs_map.get("working-tree-encoding").and_then(|v| {
-            if v == "unspecified" || v == "unset" { None } else { Some(v.clone()) }
+            if v == "unspecified" || v == "unset" {
+                None
+            } else {
+                Some(v.clone())
+            }
         });
 
         // 2. Query core.autocrlf and core.eol fallback
@@ -103,7 +123,10 @@ impl GitAttributesResolver {
     }
 
     fn read_config(&self, key: &str) -> Option<String> {
-        match self.git_runner.run_git(&self.workspace_root, &["config", "--get", key]) {
+        match self
+            .git_runner
+            .run_git(&self.workspace_root, &["config", "--get", key])
+        {
             Ok(out) => {
                 let s = String::from_utf8_lossy(&out).trim().to_string();
                 if s.is_empty() { None } else { Some(s) }

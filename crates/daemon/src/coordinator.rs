@@ -1,5 +1,7 @@
 use crate::backpressure::{AgentPermit, CapacityController, CapacityError, ControlPermit};
-use crate::ipc::auth::{AuthError, EndpointRole, SessionToken, verify_method_permission, verify_session_role};
+use crate::ipc::auth::{
+    AuthError, EndpointRole, SessionToken, verify_method_permission, verify_session_role,
+};
 use crate::locks::{LockError, ProjectLockManager};
 use crate::reconciliation::{ReconciliationError, StartupReconciler, StartupReconciliationSummary};
 use crate::shutdown::ShutdownController;
@@ -26,6 +28,7 @@ pub enum CoordinatorError {
     Reconciliation(#[from] ReconciliationError),
 }
 
+#[allow(dead_code)]
 enum ActivePermit {
     Agent(AgentPermit),
     Control(ControlPermit),
@@ -76,8 +79,13 @@ impl DaemonCoordinator {
     }
 
     /// Queries an operation record by OperationId.
-    pub fn query_operation(&self, operation_id: OperationId) -> Result<Option<state_store::OperationRecord>, CoordinatorError> {
-        self.state_writer.get_operation(operation_id).map_err(CoordinatorError::from)
+    pub fn query_operation(
+        &self,
+        operation_id: OperationId,
+    ) -> Result<Option<state_store::OperationRecord>, CoordinatorError> {
+        self.state_writer
+            .get_operation(operation_id)
+            .map_err(CoordinatorError::from)
     }
 
     /// Queries an operation record by exact client request constraints (Spec §21.2).
@@ -89,13 +97,23 @@ impl DaemonCoordinator {
         client_request_id: &domain::ClientRequestId,
     ) -> Result<Option<state_store::OperationRecord>, CoordinatorError> {
         self.state_writer
-            .get_operation_by_client_request(principal, capability_audience, project_id, client_request_id)
+            .get_operation_by_client_request(
+                principal,
+                capability_audience,
+                project_id,
+                client_request_id,
+            )
             .map_err(CoordinatorError::from)
     }
 
     /// Queries a batch record by BatchId.
-    pub fn query_batch(&self, batch_id: domain::BatchId) -> Result<Option<state_store::BatchRecord>, CoordinatorError> {
-        self.state_writer.get_batch(batch_id).map_err(CoordinatorError::from)
+    pub fn query_batch(
+        &self,
+        batch_id: domain::BatchId,
+    ) -> Result<Option<state_store::BatchRecord>, CoordinatorError> {
+        self.state_writer
+            .get_batch(batch_id)
+            .map_err(CoordinatorError::from)
     }
 
     /// Runs the startup reconciliation protocol before opening endpoints.

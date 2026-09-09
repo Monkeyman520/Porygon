@@ -1,6 +1,4 @@
-use daemon::ipc::framing::{
-    FramingError, read_frame, validate_json_depth,
-};
+use daemon::ipc::framing::{FramingError, read_frame, validate_json_depth};
 use std::io::Cursor;
 
 #[test]

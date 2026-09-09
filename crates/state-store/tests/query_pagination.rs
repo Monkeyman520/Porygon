@@ -1,8 +1,6 @@
 use domain::{BatchId, OperationId, ProjectId, WorkspaceId};
 use rusqlite::Connection;
-use state_store::{
-    CausalTraceProjector, CursorError, QuerySnapshotCursor,
-};
+use state_store::{CausalTraceProjector, CursorError, QuerySnapshotCursor};
 
 #[test]
 fn test_maced_cursor_verification_tampering_and_expiration() {
@@ -131,11 +129,20 @@ fn test_unified_causal_trace_projection_ae12() {
     assert_eq!(op_trace.changes[0].change_id, "cb-1");
     assert_eq!(op_trace.changes[0].sequence, 1);
     assert_eq!(op_trace.changes[0].change_type, "Create");
-    assert_eq!(op_trace.changes[0].after_blob.as_deref(), Some("blob-after-1"));
+    assert_eq!(
+        op_trace.changes[0].after_blob.as_deref(),
+        Some("blob-after-1")
+    );
 
     assert_eq!(op_trace.changes[1].change_id, "cb-2");
     assert_eq!(op_trace.changes[1].sequence, 2);
     assert_eq!(op_trace.changes[1].change_type, "Replace");
-    assert_eq!(op_trace.changes[1].before_blob.as_deref(), Some("blob-after-1"));
-    assert_eq!(op_trace.changes[1].after_blob.as_deref(), Some("blob-after-2"));
+    assert_eq!(
+        op_trace.changes[1].before_blob.as_deref(),
+        Some("blob-after-1")
+    );
+    assert_eq!(
+        op_trace.changes[1].after_blob.as_deref(),
+        Some("blob-after-2")
+    );
 }

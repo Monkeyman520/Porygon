@@ -43,9 +43,15 @@ impl MontySandbox {
         cmd.env_clear();
 
         // Enforce memory and execution limits via worker environment configuration
-        cmd.env("MONTY_MAX_MEMORY_BYTES", limits.max_memory_bytes.to_string());
+        cmd.env(
+            "MONTY_MAX_MEMORY_BYTES",
+            limits.max_memory_bytes.to_string(),
+        );
         cmd.env("MONTY_MAX_CPU_SECONDS", limits.max_cpu_seconds.to_string());
-        cmd.env("MONTY_MAX_OUTPUT_BYTES", limits.max_output_bytes.to_string());
+        cmd.env(
+            "MONTY_MAX_OUTPUT_BYTES",
+            limits.max_output_bytes.to_string(),
+        );
 
         // Minimal safe standard variables
         #[cfg(windows)]

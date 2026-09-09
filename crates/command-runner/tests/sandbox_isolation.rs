@@ -1,6 +1,4 @@
-use command_runner::{
-    CommandProfile, CommandSandboxGrade, ProfileRunner,
-};
+use command_runner::{CommandProfile, CommandSandboxGrade, ProfileRunner};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use tempfile::TempDir;
@@ -21,7 +19,8 @@ fn test_sandbox_isolation_and_evidence_generation() {
         std::path::PathBuf::from("/usr/bin/git")
     };
 
-    let bin_bytes = std::fs::read(&git_path).expect("Target executable must exist for execution test");
+    let bin_bytes =
+        std::fs::read(&git_path).expect("Target executable must exist for execution test");
     let mut hasher = Sha256::new();
     hasher.update(&bin_bytes);
     let expected_sha256 = hex::encode(hasher.finalize());
@@ -35,9 +34,11 @@ fn test_sandbox_isolation_and_evidence_generation() {
     profile.allowed_args_template = vec!["version".to_string()];
 
     #[cfg(windows)]
-    let runner: Box<dyn ProfileRunner> = Box::new(command_runner::sandbox::windows::WindowsJobRunner);
+    let runner: Box<dyn ProfileRunner> =
+        Box::new(command_runner::sandbox::windows::WindowsJobRunner);
     #[cfg(not(windows))]
-    let runner: Box<dyn ProfileRunner> = Box::new(command_runner::sandbox::fallback::FallbackRunner);
+    let runner: Box<dyn ProfileRunner> =
+        Box::new(command_runner::sandbox::fallback::FallbackRunner);
 
     let evidence = runner
         .execute_profile(&profile, tmp.path(), &["version"])

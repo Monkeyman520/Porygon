@@ -21,7 +21,11 @@ fn test_no_process_execution_ae3() {
     // 1. Plant malicious pre-commit hook that would create marker_file if executed
     let hooks_dir = repo_dir.join(".git/hooks");
     fs::create_dir_all(&hooks_dir).unwrap();
-    let hook_path = hooks_dir.join(if cfg!(windows) { "pre-commit.bat" } else { "pre-commit" });
+    let hook_path = hooks_dir.join(if cfg!(windows) {
+        "pre-commit.bat"
+    } else {
+        "pre-commit"
+    });
 
     #[cfg(windows)]
     let script = format!("@echo executed > \"{}\"\r\n", marker_file.display());
@@ -38,13 +42,27 @@ fn test_no_process_execution_ae3() {
 
     // 2. Plant malicious filter and diff extensions in repository local config
     runner
-        .run_git(repo_dir, &["config", "--local", "filter.evil.clean", "touch evil_clean"])
+        .run_git(
+            repo_dir,
+            &["config", "--local", "filter.evil.clean", "touch evil_clean"],
+        )
         .unwrap();
     runner
-        .run_git(repo_dir, &["config", "--local", "filter.evil.smudge", "touch evil_smudge"])
+        .run_git(
+            repo_dir,
+            &[
+                "config",
+                "--local",
+                "filter.evil.smudge",
+                "touch evil_smudge",
+            ],
+        )
         .unwrap();
     runner
-        .run_git(repo_dir, &["config", "--local", "diff.external", "touch evil_diff"])
+        .run_git(
+            repo_dir,
+            &["config", "--local", "diff.external", "touch evil_diff"],
+        )
         .unwrap();
 
     // 3. Plant .gitattributes referencing the evil filter
@@ -56,18 +74,28 @@ fn test_no_process_execution_ae3() {
 
     let temp_index_path = repo_dir.join("temp_idx.bin");
     let temp_index = TemporaryIndexContext::new(repo_dir, &temp_index_path);
-    temp_index.add_blob(0o100644, &blob, Path::new("file.txt")).unwrap();
+    temp_index
+        .add_blob(0o100644, &blob, Path::new("file.txt"))
+        .unwrap();
     let tree_hash = temp_index.write_tree().unwrap();
     temp_index.cleanup().unwrap();
 
     let commit_builder = SafeCommitBuilder::new(repo_dir);
     let author = git_engine::CommitSignature::new("Safe Author", "author@example.com");
     let commit_hash = commit_builder
-        .create_commit(&tree_hash, &[], "Initial commit", Some(&author), Some(&author))
+        .create_commit(
+            &tree_hash,
+            &[],
+            "Initial commit",
+            Some(&author),
+            Some(&author),
+        )
         .unwrap();
 
     // Update master ref
-    commit_builder.update_ref("refs/heads/master", &commit_hash, None).unwrap();
+    commit_builder
+        .update_ref("refs/heads/master", &commit_hash, None)
+        .unwrap();
 
     // 5. Worktree creation under adversarial configuration
     let db_conn = Connection::open_in_memory().unwrap();

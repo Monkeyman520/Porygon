@@ -58,8 +58,7 @@ fn setup_lifecycle_env() -> (
 
 #[test]
 fn test_batch_lifecycle_and_conflict_derivation() {
-    let (_tmp, state_writer, blob_store, enc_key, proj_id, ws_id, batch_id) =
-        setup_lifecycle_env();
+    let (_tmp, state_writer, blob_store, enc_key, proj_id, ws_id, batch_id) = setup_lifecycle_env();
 
     // 1. Initial batch in OPEN state with baseline
     let content = b"initial code\n";
@@ -160,10 +159,11 @@ fn test_batch_lifecycle_and_conflict_derivation() {
     assert_eq!(derived_state, "OPEN");
 
     // Verify derived VFS loads correctly and has the updated content from parent
-    let derived_vfs =
-        BatchVfs::load_from_db(&reader, derived.derived_batch_id).unwrap();
+    let derived_vfs = BatchVfs::load_from_db(&reader, derived.derived_batch_id).unwrap();
     assert_eq!(derived_vfs.list_files().len(), 1);
-    let app_entry = derived_vfs.get_file(std::path::Path::new("app.py")).unwrap();
+    let app_entry = derived_vfs
+        .get_file(std::path::Path::new("app.py"))
+        .unwrap();
 
     let derived_content = blob_store
         .get_blob(proj_id, &enc_key, &app_entry.blob_digest)
@@ -173,8 +173,7 @@ fn test_batch_lifecycle_and_conflict_derivation() {
 
 #[test]
 fn test_rename_case_only_and_multi_file_patch() {
-    let (_tmp, state_writer, blob_store, enc_key, proj_id, ws_id, batch_id) =
-        setup_lifecycle_env();
+    let (_tmp, state_writer, blob_store, enc_key, proj_id, ws_id, batch_id) = setup_lifecycle_env();
 
     let c1 = b"file one\n";
     let d1 = blob_store.put_blob(proj_id, &enc_key, c1).unwrap();
@@ -229,7 +228,12 @@ fn test_rename_case_only_and_multi_file_patch() {
     );
 
     committer
-        .commit_batch_writes(&mut vfs, op_id, Some(domain::AttemptId::new_v7()), &[rename_item])
+        .commit_batch_writes(
+            &mut vfs,
+            op_id,
+            Some(domain::AttemptId::new_v7()),
+            &[rename_item],
+        )
         .unwrap();
 
     // Verify VFS has Foo.txt

@@ -140,12 +140,10 @@ impl MontyHostDispatcher {
                 );
 
                 let attempt_id = Some(domain::AttemptId::new_v7());
-                match self.committer.commit_batch_writes(
-                    vfs,
-                    *operation_id,
-                    attempt_id,
-                    &[item],
-                ) {
+                match self
+                    .committer
+                    .commit_batch_writes(vfs, *operation_id, attempt_id, &[item])
+                {
                     Ok(committed_ids) => {
                         let val = serde_json::json!({
                             "committed_change_ids": committed_ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),

@@ -59,7 +59,10 @@ impl WorktreeManager {
         let worktree_id = format!("wt-{}", uuid::Uuid::now_v7());
         let dest_str = dest_dir.to_string_lossy().to_string();
 
-        let reason_arg = format!("--reason={}", lock_reason.unwrap_or("Unified runtime batch"));
+        let reason_arg = format!(
+            "--reason={}",
+            lock_reason.unwrap_or("Unified runtime batch")
+        );
 
         // git worktree add --no-checkout --detach --lock --reason=... <path> <commit-ish>
         let args = [
@@ -102,10 +105,9 @@ impl WorktreeManager {
         let dest_str = dest_dir.to_string_lossy().to_string();
 
         // 1. Unlock worktree
-        let _ = self.git_runner.run_git(
-            &self.repo_dir,
-            &["worktree", "unlock", &dest_str],
-        );
+        let _ = self
+            .git_runner
+            .run_git(&self.repo_dir, &["worktree", "unlock", &dest_str]);
 
         // 2. Remove worktree
         let _ = self.git_runner.run_git(

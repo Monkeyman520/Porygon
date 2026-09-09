@@ -22,10 +22,7 @@ pub enum PublishError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("Pre-publish conflict: file {path} was modified externally (expected hash {expected})")]
-    ConflictDetected {
-        path: PathBuf,
-        expected: String,
-    },
+    ConflictDetected { path: PathBuf, expected: String },
     #[error("Recovery required: {0}")]
     RecoveryRequired(String),
 }
@@ -108,7 +105,9 @@ impl PublishEngine {
 
             if &actual_hash != expected_hash {
                 // Mark batch CONFLICTED in state store
-                let _ = self.state_store.update_batch_state(batch_id, BatchState::Conflicted);
+                let _ = self
+                    .state_store
+                    .update_batch_state(batch_id, BatchState::Conflicted);
                 return Err(PublishError::ConflictDetected {
                     path: rel_path.clone(),
                     expected: expected_hash.clone(),
@@ -119,13 +118,18 @@ impl PublishEngine {
         // 3. Initialize journal and record START_PUBLISH barrier
         PublishJournal::init(db_conn)?;
         PublishJournal::record_barrier(db_conn, batch_id, "START_PUBLISH")?;
-        let _ = self.state_store.update_batch_state(batch_id, BatchState::Publishing);
+        let _ = self
+            .state_store
+            .update_batch_state(batch_id, BatchState::Publishing);
 
         fs::create_dir_all(&self.backup_scratch_dir)?;
         let mut journal_entries = Vec::new();
         for item in &artifact.items {
-            let target_path = platform_fs::resolve_confined_path(&self.workspace_root, &item.original_path)
-                .map_err(|e| PublishError::RecoveryRequired(format!("Confinement error on target: {e}")))?;
+            let target_path =
+                platform_fs::resolve_confined_path(&self.workspace_root, &item.original_path)
+                    .map_err(|e| {
+                        PublishError::RecoveryRequired(format!("Confinement error on target: {e}"))
+                    })?;
             let parent = target_path.parent().unwrap_or(&self.workspace_root);
             let backup_path = parent.join(format!(".{}.bak", uuid::Uuid::now_v7()));
             let temp_path = parent.join(format!(".{}.tmp", uuid::Uuid::now_v7()));
@@ -134,11 +138,14 @@ impl PublishEngine {
             if let Some(ref digest_str) = item.after_hash {
                 let digest = domain::BlobDigest::new(digest_str);
                 let proj_uuid = uuid::Uuid::parse_str(&artifact.project_id).unwrap();
-                let bytes = self.blob_store.get_blob(
-                    domain::ProjectId::from_uuid(proj_uuid),
-                    &self.encryption_key,
-                    &digest,
-                ).map_err(|e| PublishError::RecoveryRequired(e.to_string()))?;
+                let bytes = self
+                    .blob_store
+                    .get_blob(
+                        domain::ProjectId::from_uuid(proj_uuid),
+                        &self.encryption_key,
+                        &digest,
+                    )
+                    .map_err(|e| PublishError::RecoveryRequired(e.to_string()))?;
 
                 fs::write(&temp_path, &bytes)?;
             }
@@ -193,7 +200,9 @@ impl PublishEngine {
 
         // 7. Transition batch to Published
         PublishJournal::record_barrier(db_conn, batch_id, "PUBLISHED")?;
-        let _ = self.state_store.update_batch_state(batch_id, BatchState::Published);
+        let _ = self
+            .state_store
+            .update_batch_state(batch_id, BatchState::Published);
 
         // 8. Clean up scratch files
         for (j_id, _item, _target, backup_path, temp_path) in journal_entries {

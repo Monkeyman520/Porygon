@@ -28,9 +28,6 @@ impl WindowsServiceManager {
 
     /// Constructs the per-user scheduled task/startup run command to run daemon without interactive console.
     pub fn generate_run_key_command(daemon_bin: &Path) -> String {
-        format!(
-            r#""{}" --background --no-console"#,
-            daemon_bin.display()
-        )
+        format!(r#""{}" --background --no-console"#, daemon_bin.display())
     }
 }

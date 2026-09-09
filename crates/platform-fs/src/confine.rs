@@ -119,8 +119,8 @@ fn open_confined_file_windows(
     use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING};
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, FileIdInfo, GetFileInformationByHandleEx, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdInfo,
+        GetFileInformationByHandleEx, OPEN_EXISTING,
     };
 
     // NT Native Definitions for handle-relative open
@@ -168,9 +168,7 @@ fn open_confined_file_windows(
 
     // Dynamically resolve NtCreateFile from ntdll.dll
     let ntdll = unsafe {
-        windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(
-            windows_sys::w!("ntdll.dll"),
-        )
+        windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(windows_sys::w!("ntdll.dll"))
     };
     if ntdll.is_null() {
         return Err(ConfinementError::VerificationFailed(
@@ -179,10 +177,7 @@ fn open_confined_file_windows(
     }
 
     let nt_create_file_addr = unsafe {
-        windows_sys::Win32::System::LibraryLoader::GetProcAddress(
-            ntdll,
-            b"NtCreateFile\0".as_ptr(),
-        )
+        windows_sys::Win32::System::LibraryLoader::GetProcAddress(ntdll, b"NtCreateFile\0".as_ptr())
     };
     let nt_create_file: NtCreateFileFn = match nt_create_file_addr {
         Some(addr) => unsafe { std::mem::transmute(addr) },
@@ -242,7 +237,9 @@ fn open_confined_file_windows(
 
     let components: Vec<_> = rel_path.components().collect();
     if components.is_empty() {
-        return Err(ConfinementError::NotFound("Empty relative path".to_string()));
+        return Err(ConfinementError::NotFound(
+            "Empty relative path".to_string(),
+        ));
     }
 
     for (idx, comp) in components.iter().enumerate() {
@@ -258,9 +255,7 @@ fn open_confined_file_windows(
 
         let is_last = idx == components.len() - 1;
 
-        let wide_name: Vec<u16> = OsStr::new(name)
-            .encode_wide()
-            .collect();
+        let wide_name: Vec<u16> = OsStr::new(name).encode_wide().collect();
 
         let uni_name = UNICODE_STRING {
             Length: (wide_name.len() * 2) as u16,
@@ -280,7 +275,11 @@ fn open_confined_file_windows(
         let mut io_status: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
         let mut child_handle: HANDLE = std::ptr::null_mut();
 
-        let desired_access = if is_last { FILE_GENERIC_READ_NT } else { FILE_READ_ATTRIBUTES_NT };
+        let desired_access = if is_last {
+            FILE_GENERIC_READ_NT
+        } else {
+            FILE_READ_ATTRIBUTES_NT
+        };
         let create_options = if is_last {
             FILE_OPEN_REPARSE_POINT_OPT | FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT
         } else {
@@ -342,7 +341,9 @@ fn open_confined_file_windows(
         }
 
         // Check attributes: intermediate and final objects opened with FILE_OPEN_REPARSE_POINT_OPT must not be reparse points
-        use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
         let mut by_handle: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         let ok_bh = unsafe { GetFileInformationByHandle(child_handle, &mut by_handle) };
         if ok_bh != 0 && (by_handle.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
@@ -379,7 +380,12 @@ fn open_confined_file_linux(
     let root_c = CString::new(workspace_root.as_os_str().as_bytes())
         .map_err(|e| ConfinementError::VerificationFailed(e.to_string()))?;
 
-    let dir_fd = unsafe { libc::open(root_c.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+    let dir_fd = unsafe {
+        libc::open(
+            root_c.as_ptr(),
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
     if dir_fd < 0 {
         return Err(ConfinementError::VerificationFailed(format!(
             "Failed to open workspace root directory fd: os error {}",

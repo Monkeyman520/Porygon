@@ -6,8 +6,8 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
-use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 #[derive(Debug, Error)]
 pub enum ExportError {
@@ -45,7 +45,9 @@ impl BackupExporter {
 
         // 1. Advance database epoch atomically through coordinator state store
         let epoch_nonce = format!("epoch-nonce-{}", uuid::Uuid::now_v7());
-        let database_epoch = coordinator.state_writer().advance_database_epoch(&epoch_nonce)?;
+        let database_epoch = coordinator
+            .state_writer()
+            .advance_database_epoch(&epoch_nonce)?;
 
         // 2. Perform SQLite online backup using rusqlite backup API
         let sqlite_target_file = export_target_dir.join("state_snapshot.db");
@@ -69,7 +71,10 @@ impl BackupExporter {
             if let Some(r) = rows.next()? {
                 (r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?)
             } else {
-                (0, "0000000000000000000000000000000000000000000000000000000000000000".to_string())
+                (
+                    0,
+                    "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
+                )
             }
         };
 
@@ -108,7 +113,9 @@ impl BackupExporter {
         // 5. Wrap real master recovery keys with passphrase (Spec §19)
         let wrapped_keys = WrappedKeyBundle::wrap_keys(master_keys_plaintext, passphrase)?;
 
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
 
         let mut manifest = BackupManifest {
             schema_version: BackupManifest::CURRENT_SCHEMA_VERSION.to_string(),
@@ -126,8 +133,11 @@ impl BackupExporter {
 
         // 6. Sign manifest with HMAC-SHA256
         let digest = manifest.compute_digest();
-        let mut mac = hmac::Hmac::<Sha256>::new_from_slice(signing_key)
-            .map_err(|e| ExportError::KeyWrap(crate::backup::key_wrap::KeyWrapError::Encryption(e.to_string())))?;
+        let mut mac = hmac::Hmac::<Sha256>::new_from_slice(signing_key).map_err(|e| {
+            ExportError::KeyWrap(crate::backup::key_wrap::KeyWrapError::Encryption(
+                e.to_string(),
+            ))
+        })?;
         use hmac::Mac;
         mac.update(digest.as_bytes());
         manifest.manifest_signature_hex = hex::encode(mac.finalize().into_bytes());

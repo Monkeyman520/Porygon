@@ -61,8 +61,14 @@ impl McpStdioServer {
             }
             "tools/call" => {
                 let params = req.params.unwrap_or(serde_json::Value::Null);
-                let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or_default();
-                let arguments = params.get("arguments").cloned().unwrap_or(serde_json::Value::Null);
+                let tool_name = params
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let arguments = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
 
                 // Disallow unadvertised / forbidden tools
                 if !CapabilityRegistry::is_tool_permitted(tool_name) {
@@ -74,7 +80,8 @@ impl McpStdioServer {
                     ));
                 }
 
-                let client_req_id = ClientRequestId::new(format!("mcp-call-{}", uuid::Uuid::now_v7()));
+                let client_req_id =
+                    ClientRequestId::new(format!("mcp-call-{}", uuid::Uuid::now_v7()));
 
                 let call_res = match tool_name {
                     "read_file" => read_file::handle_read_file(
@@ -152,7 +159,11 @@ impl McpStdioServer {
 
     /// Serves lines from `reader` and writes responses to `writer`.
     /// Exits cleanly on EOF without terminating daemon operations.
-    pub fn run_stdio<R: BufRead, W: Write>(&mut self, reader: R, mut writer: W) -> std::io::Result<()> {
+    pub fn run_stdio<R: BufRead, W: Write>(
+        &mut self,
+        reader: R,
+        mut writer: W,
+    ) -> std::io::Result<()> {
         for line in reader.lines() {
             let line = match line {
                 Ok(l) => l,
@@ -171,7 +182,11 @@ impl McpStdioServer {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("[mcp-adapter] parse error: {e} for line: {trimmed}");
-                    let err_resp = JsonRpcResponse::error(serde_json::Value::Null, -32700, format!("Parse error: {e}"));
+                    let err_resp = JsonRpcResponse::error(
+                        serde_json::Value::Null,
+                        -32700,
+                        format!("Parse error: {e}"),
+                    );
                     let mut serialized = serde_json::to_string(&err_resp).unwrap_or_default();
                     serialized.push('\n');
                     writer.write_all(serialized.as_bytes())?;

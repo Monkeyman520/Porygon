@@ -177,15 +177,27 @@ fn test_publish_clean_flow_and_conflict_detection() {
 fn test_publish_fault_injection_and_recovery_ae4() {
     // 1. Test Rollback before COMMIT_DECIDED
     {
-        let (_tmp, ws_root, scratch_dir, state_writer, blob_store, enc_key, proj_id, _ws_id, batch_id) =
-            setup_publish_fixture();
+        let (
+            _tmp,
+            ws_root,
+            scratch_dir,
+            state_writer,
+            blob_store,
+            enc_key,
+            proj_id,
+            _ws_id,
+            batch_id,
+        ) = setup_publish_fixture();
         let db_conn = Connection::open_in_memory().unwrap();
 
         let live_file = ws_root.join("data.txt");
         fs::write(&live_file, b"original data\n").unwrap();
-        let original_hash = "f3403d15a5198083a216f916de15c1e2f3d2f976a169bfa5f67b54a32a6ecb05".to_string();
+        let original_hash =
+            "f3403d15a5198083a216f916de15c1e2f3d2f976a169bfa5f67b54a32a6ecb05".to_string();
 
-        let after_digest = blob_store.put_blob(proj_id, &enc_key, b"updated data\n").unwrap();
+        let after_digest = blob_store
+            .put_blob(proj_id, &enc_key, b"updated data\n")
+            .unwrap();
 
         let review_item = CanonicalReviewItem {
             original_path: PathBuf::from("data.txt"),
@@ -241,8 +253,14 @@ fn test_publish_fault_injection_and_recovery_ae4() {
             Some(after_digest.as_str()),
             Some(&backup_file),
             None,
-        ).unwrap();
-        publisher::PublishJournal::update_step(&db_conn, &j_id, publisher::FilePublishStep::Replaced).unwrap();
+        )
+        .unwrap();
+        publisher::PublishJournal::update_step(
+            &db_conn,
+            &j_id,
+            publisher::FilePublishStep::Replaced,
+        )
+        .unwrap();
 
         // Run recovery coordinator
         let recovery = PublishRecoveryCoordinator::new(&ws_root, state_writer.clone());
@@ -255,8 +273,17 @@ fn test_publish_fault_injection_and_recovery_ae4() {
 
     // 2. Test Roll-Forward after COMMIT_DECIDED
     {
-        let (_tmp, ws_root, scratch_dir, state_writer, blob_store, enc_key, proj_id, _ws_id, batch_id) =
-            setup_publish_fixture();
+        let (
+            _tmp,
+            ws_root,
+            scratch_dir,
+            state_writer,
+            blob_store,
+            enc_key,
+            proj_id,
+            _ws_id,
+            batch_id,
+        ) = setup_publish_fixture();
         let db_conn = Connection::open_in_memory().unwrap();
 
         let live_file = ws_root.join("data2.txt");
@@ -277,8 +304,14 @@ fn test_publish_fault_injection_and_recovery_ae4() {
             None,
             Some(&backup_file),
             None,
-        ).unwrap();
-        publisher::PublishJournal::update_step(&db_conn, &j_id, publisher::FilePublishStep::Replaced).unwrap();
+        )
+        .unwrap();
+        publisher::PublishJournal::update_step(
+            &db_conn,
+            &j_id,
+            publisher::FilePublishStep::Replaced,
+        )
+        .unwrap();
 
         let recovery = PublishRecoveryCoordinator::new(&ws_root, state_writer.clone());
         let res = recovery.reconcile_batch(&db_conn, batch_id).unwrap();

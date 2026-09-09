@@ -14,7 +14,12 @@ fn test_cli_approval_flow_and_user_presence_enforcement() {
     let hmac_key = b"test-hmac-key-123456789012345678".to_vec();
 
     let state_writer = Arc::new(StateStoreWriter::new(&db_path, hmac_key).unwrap());
-    let coordinator = Arc::new(DaemonCoordinator::new(state_writer.clone(), &blob_dir, 10, 10));
+    let coordinator = Arc::new(DaemonCoordinator::new(
+        state_writer.clone(),
+        &blob_dir,
+        10,
+        10,
+    ));
 
     let proj_id = ProjectId::new_v7();
     let ws_id = WorkspaceId::new_v7();
@@ -52,7 +57,10 @@ fn test_cli_approval_flow_and_user_presence_enforcement() {
         false,
         false, // Denied presence
     );
-    assert!(matches!(err_no_presence, Err(CommandError::UserPresenceDenied)));
+    assert!(matches!(
+        err_no_presence,
+        Err(CommandError::UserPresenceDenied)
+    ));
 
     // 2. With user presence confirmation -> succeeds over Control IPC and durably admits operation in state store
     let (approval, op_id) = ApprovalCommand::grant_approval(
@@ -103,7 +111,8 @@ fn test_cli_audited_secret_reveal() {
         "stdout",
         false, // NOT confirmed!
         &mut sink,
-    ).unwrap_err();
+    )
+    .unwrap_err();
 
     assert!(matches!(err, RevealError::UserPresenceRequired));
     assert!(sink.is_empty());
@@ -116,7 +125,8 @@ fn test_cli_audited_secret_reveal() {
         "stdout",
         true, // Confirmed!
         &mut sink,
-    ).unwrap();
+    )
+    .unwrap();
 
     // Verify secret bytes were streamed to sink
     assert_eq!(sink, secret_bytes);

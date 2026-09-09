@@ -44,7 +44,11 @@ fn test_root_true_stops_upward_traversal() {
     // Subdirectory has .editorconfig with root = true and end_of_line = lf
     let sub = root.join("packages/sub");
     fs::create_dir_all(&sub).unwrap();
-    fs::write(sub.join(".editorconfig"), "root = true\n[*]\nend_of_line = lf\n").unwrap();
+    fs::write(
+        sub.join(".editorconfig"),
+        "root = true\n[*]\nend_of_line = lf\n",
+    )
+    .unwrap();
 
     let engine = TextPolicyEngine::new(root);
 

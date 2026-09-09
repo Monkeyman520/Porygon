@@ -114,7 +114,12 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
     let mut cb_stmt = reader
         .prepare("SELECT parent_revision, attempt_id, before_blob, after_blob FROM change_blobs WHERE batch_id = ?1 AND sequence = 1")
         .unwrap();
-    let (parent_rev_db, attempt_db, before_blob_db, after_blob_db): (u64, Option<String>, Option<String>, Option<String>) = cb_stmt
+    let (parent_rev_db, attempt_db, before_blob_db, after_blob_db): (
+        u64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = cb_stmt
         .query_row(rusqlite::params![batch_id.to_string()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })
@@ -141,7 +146,9 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
     state_writer.admit_operation(req2).unwrap();
 
     let updated_token = VersionToken::from_digest(
-        &vfs.get_file(std::path::Path::new("file1.txt")).unwrap().blob_digest,
+        &vfs.get_file(std::path::Path::new("file1.txt"))
+            .unwrap()
+            .blob_digest,
     );
 
     let item2 = WriteFileItem::new(
@@ -168,7 +175,9 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
         .prepare("SELECT parent_revision, attempt_id FROM change_blobs WHERE batch_id = ?1 AND sequence = 2")
         .unwrap();
     let (parent_rev_db2, attempt_db2): (u64, Option<String>) = cb_stmt2
-        .query_row(rusqlite::params![batch_id.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(rusqlite::params![batch_id.to_string()], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .unwrap();
     assert_eq!(parent_rev_db2, 1);
     assert_eq!(attempt_db2, Some(att2.to_string()));
@@ -187,7 +196,8 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
     .with_batch(batch_id);
     state_writer.admit_operation(req3).unwrap();
 
-    let coordinator = content_store::CrossStoreCoordinator::new(blob_store.clone(), state_writer.clone());
+    let coordinator =
+        content_store::CrossStoreCoordinator::new(blob_store.clone(), state_writer.clone());
     let stale_change = domain::ChangeBlob {
         change_id: domain::ChangeBlobId::new_v7(),
         project_id: proj_id,
@@ -222,7 +232,11 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
     let res = coordinator.commit_prepared_mutations(batch_id, op3, Some(0), &[mutation]);
     assert!(res.is_err());
     let err_str = format!("{:?}", res.unwrap_err());
-    assert!(err_str.contains("HeadRevisionConflict"), "Expected HeadRevisionConflict, got: {}", err_str);
+    assert!(
+        err_str.contains("HeadRevisionConflict"),
+        "Expected HeadRevisionConflict, got: {}",
+        err_str
+    );
 
     // Head revision in SQLite MUST still be 2
     let head_in_db3: u64 = stmt

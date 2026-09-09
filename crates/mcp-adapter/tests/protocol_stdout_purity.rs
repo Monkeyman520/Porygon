@@ -42,7 +42,10 @@ fn test_stdout_purity_across_all_failure_modes() {
     // Acceptance criterion 2:
     // Zero non-JSON bytes appear on stdout across any failure mode (e.g. daemon unreachable, serialization errors).
     // Every single line emitted to stdout MUST be a valid JSON-RPC message.
-    let lines: Vec<&str> = stdout_str.lines().filter(|l| !l.trim().is_empty()).collect();
+    let lines: Vec<&str> = stdout_str
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
     assert_eq!(lines.len(), 5); // 5 responses expected for the 5 valid or malformed queries
 
     for (idx, line) in lines.iter().enumerate() {
@@ -69,13 +72,23 @@ fn test_stdout_purity_across_all_failure_modes() {
     let p3: serde_json::Value = serde_json::from_str(lines[2]).unwrap();
     assert_eq!(p3["id"], 2);
     assert_eq!(p3["result"]["isError"], true);
-    assert!(p3["result"]["content"][0]["text"].as_str().unwrap().contains("Error executing read_file"));
+    assert!(
+        p3["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Error executing read_file")
+    );
 
     // 4. Forbidden tool (shell) rejected with error
     let p4: serde_json::Value = serde_json::from_str(lines[3]).unwrap();
     assert_eq!(p4["id"], 3);
     assert_eq!(p4["error"]["code"], -32601);
-    assert!(p4["error"]["message"].as_str().unwrap().contains("not found or capability not permitted"));
+    assert!(
+        p4["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not found or capability not permitted")
+    );
 
     // 5. Ping success
     let p5: serde_json::Value = serde_json::from_str(lines[4]).unwrap();

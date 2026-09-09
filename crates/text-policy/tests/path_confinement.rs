@@ -13,9 +13,16 @@ fn test_relative_path_traversal_rejection() {
     assert!(res.is_err());
     match res.unwrap_err() {
         text_policy::PolicyResolutionError::EditorConfig(EditorConfigError::Parse(msg)) => {
-            assert!(msg.contains("Path traverses outside workspace root"), "Got: {}", msg);
+            assert!(
+                msg.contains("Path traverses outside workspace root"),
+                "Got: {}",
+                msg
+            );
         }
-        other => panic!("Expected EditorConfig parse confinement error, got {:?}", other),
+        other => panic!(
+            "Expected EditorConfig parse confinement error, got {:?}",
+            other
+        ),
     }
 
     // Path with nested `../../etc/passwd`

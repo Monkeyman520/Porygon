@@ -30,7 +30,10 @@ impl TraceVisualizer {
         timeline.push(TraceTimelineItem {
             sequence: seq,
             title: format!("Batch Created (State: {})", record.batch_state),
-            detail: format!("Head Revision: {}, Base Commit: {:?}", record.head_revision, record.base_commit_hash),
+            detail: format!(
+                "Head Revision: {}, Base Commit: {:?}",
+                record.head_revision, record.base_commit_hash
+            ),
             kind: "BATCH_LIFECYCLE".to_string(),
         });
         seq += 1;
@@ -48,7 +51,10 @@ impl TraceVisualizer {
                 timeline.push(TraceTimelineItem {
                     sequence: seq,
                     title: format!("Change {} on {}", change.change_type, change.resolved_path),
-                    detail: format!("Original: {}, Before: {:?}, After: {:?}", change.original_path, change.before_blob, change.after_blob),
+                    detail: format!(
+                        "Original: {}, Before: {:?}, After: {:?}",
+                        change.original_path, change.before_blob, change.after_blob
+                    ),
                     kind: "CHANGE_BLOB".to_string(),
                 });
                 seq += 1;

@@ -1,0 +1,54 @@
+[package]
+name = "conformance-tests"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+protocol = { path = "../protocol" }
+policy = { path = "../policy" }
+state-store = { path = "../state-store" }
+content-store = { path = "../content-store" }
+platform-fs = { path = "../platform-fs" }
+git-engine = { path = "../git-engine" }
+project-registry = { path = "../project-registry" }
+workspace-engine = { path = "../workspace-engine" }
+text-policy = { path = "../text-policy" }
+command-runner = { path = "../command-runner" }
+publisher = { path = "../publisher" }
+monty-adapter = { path = "../monty-adapter" }
+daemon = { path = "../daemon" }
+cli = { path = "../cli" }
+mcp-adapter = { path = "../mcp-adapter" }
+control-ui = { path = "../control-ui" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tempfile = "3.10"
+rusqlite.workspace = true
+
+[[test]]
+name = "cross_adapter"
+path = "../../tests/conformance/cross_adapter.rs"
+
+[[test]]
+name = "policy_enforcement"
+path = "../../tests/conformance/policy_enforcement.rs"
+
+[[test]]
+name = "reboot_recovery"
+path = "../../tests/fault-injection/reboot_recovery.rs"
+
+[[test]]
+name = "quota_exhaustion"
+path = "../../tests/fault-injection/quota_exhaustion.rs"
+
+[[test]]
+name = "windows_ntfs_refs"
+path = "../../tests/platform-matrix/windows_ntfs_refs.rs"
+
+[[test]]
+name = "linux_ext4_btrfs"
+path = "../../tests/platform-matrix/linux_ext4_btrfs.rs"

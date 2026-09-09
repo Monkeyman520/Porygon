@@ -8,7 +8,10 @@ pub fn escape_presentation_path(path: &std::path::Path) -> String {
     let s = path.to_string_lossy();
     let mut escaped = String::with_capacity(s.len());
     for c in s.chars() {
-        if c.is_control() || ('\u{200e}'..='\u{200f}').contains(&c) || ('\u{202a}'..='\u{202e}').contains(&c) {
+        if c.is_control()
+            || ('\u{200e}'..='\u{200f}').contains(&c)
+            || ('\u{202a}'..='\u{202e}').contains(&c)
+        {
             escaped.push_str(&format!("\\u{{{:04x}}}", c as u32));
         } else {
             escaped.push(c);

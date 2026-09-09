@@ -58,10 +58,21 @@ impl CausalTraceProjector {
              FROM batches WHERE batch_id = ?1",
         )?;
 
-        let (proj_str, ws_str, state, base_commit_hash, head_revision): (String, String, String, Option<String>, u64) =
-            batch_stmt.query_row(params![batch_id.to_string()], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)? as u64))
-            })?;
+        let (proj_str, ws_str, state, base_commit_hash, head_revision): (
+            String,
+            String,
+            String,
+            Option<String>,
+            u64,
+        ) = batch_stmt.query_row(params![batch_id.to_string()], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get::<_, i64>(4)? as u64,
+            ))
+        })?;
 
         let project_id = ProjectId::from_uuid(uuid::Uuid::parse_str(&proj_str).unwrap());
         let workspace_id = WorkspaceId::from_uuid(uuid::Uuid::parse_str(&ws_str).unwrap());

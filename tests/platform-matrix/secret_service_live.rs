@@ -27,5 +27,8 @@ fn test_linux_native_secret_service_two_seed_isolation() {
     // Verify both keys are 32 bytes and strictly distinct (no cross-provider pollution)
     assert_eq!(key1.len(), 32);
     assert_eq!(key2.len(), 32);
-    assert_ne!(key1, key2, "Seed isolation failed: providers returned identical keys");
+    assert_ne!(
+        key1, key2,
+        "Seed isolation failed: providers returned identical keys"
+    );
 }

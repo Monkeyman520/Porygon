@@ -14,7 +14,8 @@ fn test_same_user_impersonation_rejection_ae9() {
     assert!(verify_session_role(EndpointRole::Control, &control_token).is_ok());
 
     // 3. AE9: Even though running under the same user, an Agent token presented to the Control endpoint MUST FAIL!
-    let err_agent_on_control = verify_session_role(EndpointRole::Control, &agent_token).unwrap_err();
+    let err_agent_on_control =
+        verify_session_role(EndpointRole::Control, &agent_token).unwrap_err();
     match err_agent_on_control {
         AuthError::AudienceMismatch { expected, actual } => {
             assert_eq!(expected, EndpointRole::Control);
@@ -24,7 +25,8 @@ fn test_same_user_impersonation_rejection_ae9() {
     }
 
     // 4. A Control token presented to an Agent endpoint MUST also be rejected (no cross-role reuse)
-    let err_control_on_agent = verify_session_role(EndpointRole::Agent, &control_token).unwrap_err();
+    let err_control_on_agent =
+        verify_session_role(EndpointRole::Agent, &control_token).unwrap_err();
     match err_control_on_agent {
         AuthError::AudienceMismatch { expected, actual } => {
             assert_eq!(expected, EndpointRole::Agent);
@@ -58,8 +60,14 @@ fn test_agent_dispatcher_rejects_expired_and_control_tokens_on_query_methods() {
     let blob_dir = temp_dir.path().join("blobs");
     std::fs::create_dir_all(&blob_dir).unwrap();
 
-    let state_writer = std::sync::Arc::new(state_store::StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
-    let coordinator = std::sync::Arc::new(daemon::DaemonCoordinator::new(state_writer, &blob_dir, 10, 10));
+    let state_writer =
+        std::sync::Arc::new(state_store::StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
+    let coordinator = std::sync::Arc::new(daemon::DaemonCoordinator::new(
+        state_writer,
+        &blob_dir,
+        10,
+        10,
+    ));
     let dispatcher = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(coordinator);
 
     // 1. Expired token on get_operation_status
@@ -81,7 +89,14 @@ fn test_agent_dispatcher_rejects_expired_and_control_tokens_on_query_methods() {
     let resp_expired = dispatcher.handle_request(req_expired);
     assert!(!resp_expired.success);
     assert_eq!(resp_expired.error.as_ref().unwrap().code, "AUTH_FAILED");
-    assert!(resp_expired.error.as_ref().unwrap().message.contains("expired"));
+    assert!(
+        resp_expired
+            .error
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("expired")
+    );
 
     // 2. Control role token presented to Agent query endpoint (get_batch_status)
     let control_token = SessionToken::new("tok-ctl", EndpointRole::Control, "operator", 3600);
@@ -100,7 +115,14 @@ fn test_agent_dispatcher_rejects_expired_and_control_tokens_on_query_methods() {
     let resp_control = dispatcher.handle_request(req_control);
     assert!(!resp_control.success);
     assert_eq!(resp_control.error.as_ref().unwrap().code, "AUTH_FAILED");
-    assert!(resp_control.error.as_ref().unwrap().message.contains("Audience mismatch"));
+    assert!(
+        resp_control
+            .error
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("Audience mismatch")
+    );
 }
 
 #[cfg(windows)]

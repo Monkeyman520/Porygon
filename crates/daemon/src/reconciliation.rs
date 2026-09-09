@@ -44,7 +44,9 @@ impl StartupReconciler {
         }
     }
 
-    pub fn run_startup_sequence(&self) -> Result<StartupReconciliationSummary, ReconciliationError> {
+    pub fn run_startup_sequence(
+        &self,
+    ) -> Result<StartupReconciliationSummary, ReconciliationError> {
         let reader = self.state_writer.open_reader()?;
         let mut summary = StartupReconciliationSummary::default();
 
@@ -70,7 +72,9 @@ impl StartupReconciler {
         )?;
 
         let stale_ops: Vec<(String, u64)> = stale_ops_stmt
-            .query_map(params![now], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)))?
+            .query_map(params![now], |r| {
+                Ok((r.get(0)?, r.get::<_, i64>(1)? as u64))
+            })?
             .collect::<Result<_, _>>()?;
 
         for (op_str, r#gen) in stale_ops {

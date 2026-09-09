@@ -1,9 +1,9 @@
 #![cfg(windows)]
 
-use platform_fs::{open_confined_file, ConfinementError};
+use platform_fs::{ConfinementError, open_confined_file};
 use std::fs;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;

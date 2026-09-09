@@ -24,10 +24,18 @@ pub struct ServiceInstaller;
 
 impl ServiceInstaller {
     /// Installs daemon background service.
-    pub fn install(home_dir: &Path, daemon_bin: &Path, working_dir: &Path) -> Result<PathBuf, InstallerError> {
+    pub fn install(
+        home_dir: &Path,
+        daemon_bin: &Path,
+        working_dir: &Path,
+    ) -> Result<PathBuf, InstallerError> {
         #[cfg(unix)]
         {
-            let p = crate::service::systemd::SystemdManager::install_unit(home_dir, daemon_bin, working_dir)?;
+            let p = crate::service::systemd::SystemdManager::install_unit(
+                home_dir,
+                daemon_bin,
+                working_dir,
+            )?;
             Ok(p)
         }
         #[cfg(windows)]
@@ -36,7 +44,10 @@ impl ServiceInstaller {
             let config_dir = home_dir.join("AppData").join("Local").join("Porygon");
             std::fs::create_dir_all(&config_dir)?;
             let service_spec_file = config_dir.join("service.json");
-            let cmd = crate::service::windows_service::WindowsServiceManager::generate_run_key_command(daemon_bin);
+            let cmd =
+                crate::service::windows_service::WindowsServiceManager::generate_run_key_command(
+                    daemon_bin,
+                );
             let spec = serde_json::json!({
                 "service_name": crate::service::windows_service::WindowsServiceManager::SERVICE_NAME,
                 "display_name": crate::service::windows_service::WindowsServiceManager::DISPLAY_NAME,
@@ -44,7 +55,10 @@ impl ServiceInstaller {
                 "working_dir": working_dir.to_string_lossy(),
                 "status": "INSTALLED"
             });
-            std::fs::write(&service_spec_file, serde_json::to_string_pretty(&spec).unwrap())?;
+            std::fs::write(
+                &service_spec_file,
+                serde_json::to_string_pretty(&spec).unwrap(),
+            )?;
             Ok(service_spec_file)
         }
     }
@@ -58,7 +72,11 @@ impl ServiceInstaller {
         }
         #[cfg(windows)]
         {
-            let service_spec_file = home_dir.join("AppData").join("Local").join("Porygon").join("service.json");
+            let service_spec_file = home_dir
+                .join("AppData")
+                .join("Local")
+                .join("Porygon")
+                .join("service.json");
             if service_spec_file.exists() {
                 std::fs::remove_file(service_spec_file)?;
             }
@@ -79,7 +97,11 @@ impl ServiceInstaller {
         }
         #[cfg(windows)]
         {
-            let service_spec_file = home_dir.join("AppData").join("Local").join("Porygon").join("service.json");
+            let service_spec_file = home_dir
+                .join("AppData")
+                .join("Local")
+                .join("Porygon")
+                .join("service.json");
             if service_spec_file.exists() {
                 ServiceStatus::Installed
             } else {

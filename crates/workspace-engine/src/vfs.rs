@@ -10,21 +10,18 @@ pub enum VfsError {
     FileNotFound(PathBuf),
     #[error("File already exists in batch VFS: {0}")]
     FileAlreadyExists(PathBuf),
-    #[error("Optimistic concurrency error for {path}: expected version {expected}, actual {actual}")]
+    #[error(
+        "Optimistic concurrency error for {path}: expected version {expected}, actual {actual}"
+    )]
     OptimisticConcurrencyError {
         path: PathBuf,
         expected: String,
         actual: String,
     },
     #[error("Ambiguous patch: search target matched {count} times (expected 1) in {path}")]
-    AmbiguousPatch {
-        path: PathBuf,
-        count: usize,
-    },
+    AmbiguousPatch { path: PathBuf, count: usize },
     #[error("Patch target not found in {path}")]
-    PatchNotFound {
-        path: PathBuf,
-    },
+    PatchNotFound { path: PathBuf },
     #[error("Invalid path: {0}")]
     InvalidPath(String),
     #[error("State store error: {0}")]
@@ -112,18 +109,21 @@ impl BatchVfs {
         let mut batch_stmt = conn.prepare(
             "SELECT project_id, workspace_id, base_commit_hash, head_revision FROM batches WHERE batch_id = ?1",
         )?;
-        let (proj_id_str, ws_id_str, base_commit_hash, head_rev): (String, String, Option<String>, u64) =
-            batch_stmt.query_row(rusqlite::params![batch_id.to_string()], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? as u64))
-            })?;
+        let (proj_id_str, ws_id_str, base_commit_hash, head_rev): (
+            String,
+            String,
+            Option<String>,
+            u64,
+        ) = batch_stmt.query_row(rusqlite::params![batch_id.to_string()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? as u64))
+        })?;
 
         let project_id = ProjectId::from_uuid(
             uuid::Uuid::parse_str(&proj_id_str)
                 .map_err(|e| VfsError::InvalidPath(e.to_string()))?,
         );
         let workspace_id = WorkspaceId::from_uuid(
-            uuid::Uuid::parse_str(&ws_id_str)
-                .map_err(|e| VfsError::InvalidPath(e.to_string()))?,
+            uuid::Uuid::parse_str(&ws_id_str).map_err(|e| VfsError::InvalidPath(e.to_string()))?,
         );
 
         let mut files: HashMap<PathBuf, FileVfsEntry> = HashMap::new();
@@ -203,7 +203,9 @@ impl BatchVfs {
             let orig_path = PathBuf::from(&orig_str);
             let target_path = PathBuf::from(&proj_rel_str);
 
-            let meta: Option<FileMetadata> = after_meta.as_deref().and_then(|m| serde_json::from_str(m).ok());
+            let meta: Option<FileMetadata> = after_meta
+                .as_deref()
+                .and_then(|m| serde_json::from_str(m).ok());
             let mode = meta.as_ref().map(|m| m.mode).unwrap_or(0o644);
             let is_symlink = meta.as_ref().map(|m| m.is_symlink).unwrap_or(false);
             let symlink_target = meta.as_ref().and_then(|m| m.symlink_target.clone());

@@ -26,14 +26,20 @@ impl ControlRpcDispatcher {
         }
 
         // Enforce control method permissions
-        if let Err(e) = crate::ipc::auth::verify_method_permission(EndpointRole::Control, &req.method) {
+        if let Err(e) =
+            crate::ipc::auth::verify_method_permission(EndpointRole::Control, &req.method)
+        {
             return ControlRpcResponse::err(req_id, "METHOD_NOT_PERMITTED", e.to_string());
         }
 
         match req.method.as_str() {
             "approve_batch" => {
                 let Some(batch_id) = req.batch_id else {
-                    return ControlRpcResponse::err(req_id, "INVALID_ARGUMENT", "batch_id is required");
+                    return ControlRpcResponse::err(
+                        req_id,
+                        "INVALID_ARGUMENT",
+                        "batch_id is required",
+                    );
                 };
 
                 let canonical_digest = req
@@ -64,7 +70,11 @@ impl ControlRpcDispatcher {
             }
             "get_batch_status" => {
                 let Some(batch_id) = req.batch_id else {
-                    return ControlRpcResponse::err(req_id, "INVALID_ARGUMENT", "batch_id is required");
+                    return ControlRpcResponse::err(
+                        req_id,
+                        "INVALID_ARGUMENT",
+                        "batch_id is required",
+                    );
                 };
                 match self.coordinator.query_batch(batch_id) {
                     Ok(Some(record)) => ControlRpcResponse {
@@ -86,7 +96,11 @@ impl ControlRpcDispatcher {
                     Err(e) => ControlRpcResponse::err(req_id, "STATE_STORE_ERROR", e.to_string()),
                 }
             }
-            other => ControlRpcResponse::err(req_id, "UNKNOWN_METHOD", format!("Unknown control method: {other}")),
+            other => ControlRpcResponse::err(
+                req_id,
+                "UNKNOWN_METHOD",
+                format!("Unknown control method: {other}"),
+            ),
         }
     }
 
@@ -101,7 +115,8 @@ impl ControlRpcDispatcher {
             let req: ControlRpcRequest = match serde_json::from_slice(&frame) {
                 Ok(r) => r,
                 Err(e) => {
-                    let err_resp = ControlRpcResponse::err("unknown", "DESERIALIZATION_ERROR", e.to_string());
+                    let err_resp =
+                        ControlRpcResponse::err("unknown", "DESERIALIZATION_ERROR", e.to_string());
                     if let Ok(bytes) = serde_json::to_vec(&err_resp) {
                         let _ = write_frame(&mut stream, &bytes);
                     }

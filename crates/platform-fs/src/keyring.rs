@@ -41,7 +41,6 @@ impl KeyProvider for SeedKeyProvider {
     }
 }
 
-
 #[cfg(windows)]
 pub mod dpapi {
     use domain::PortError;
@@ -145,11 +144,15 @@ pub struct PlatformKeyProvider {
 
 impl PlatformKeyProvider {
     pub fn new(raw_seed: &[u8]) -> Result<Self, PortError> {
-        let allow_test_fallback = std::env::var("UNIX_ALLOW_INSECURE_TEST_KEYRING").is_ok() || cfg!(test);
+        let allow_test_fallback =
+            std::env::var("UNIX_ALLOW_INSECURE_TEST_KEYRING").is_ok() || cfg!(test);
         Self::new_with_policy(raw_seed, allow_test_fallback)
     }
 
-    pub fn new_with_policy(raw_seed: &[u8], allow_insecure_fallback: bool) -> Result<Self, PortError> {
+    pub fn new_with_policy(
+        raw_seed: &[u8],
+        allow_insecure_fallback: bool,
+    ) -> Result<Self, PortError> {
         #[cfg(windows)]
         {
             let _ = allow_insecure_fallback;
@@ -164,14 +167,13 @@ impl PlatformKeyProvider {
         {
             let unique_item_id = format!("seed_{}", uuid::Uuid::now_v7());
             // First attempt native D-Bus Secret Service connection & storage
-            match crate::secret_service::SecretServiceBackend::store_seed(&unique_item_id, raw_seed) {
-                Ok(()) => {
-                    Ok(Self {
-                        item_path: Some(unique_item_id),
-                        fallback_seed: None,
-                        cache: RwLock::new(HashMap::new()),
-                    })
-                }
+            match crate::secret_service::SecretServiceBackend::store_seed(&unique_item_id, raw_seed)
+            {
+                Ok(()) => Ok(Self {
+                    item_path: Some(unique_item_id),
+                    fallback_seed: None,
+                    cache: RwLock::new(HashMap::new()),
+                }),
                 Err(e) => {
                     if allow_insecure_fallback {
                         Ok(Self {
@@ -202,7 +204,9 @@ impl PlatformKeyProvider {
             } else if let Some(ref seed) = self.fallback_seed {
                 Ok(seed.clone())
             } else {
-                Err(PortError::Crypto("No master seed available in KeyProvider".to_string()))
+                Err(PortError::Crypto(
+                    "No master seed available in KeyProvider".to_string(),
+                ))
             }
         }
     }

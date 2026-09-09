@@ -55,9 +55,9 @@ impl SecurityPolicy {
         }
         // Unconditionally validate port syntax whenever a port is supplied
         if let Some(p_str) = port {
-            let parsed_port = p_str
-                .parse::<u16>()
-                .map_err(|_| SecurityError::InvalidHost(format!("Invalid port syntax in host '{trimmed}'")))?;
+            let parsed_port = p_str.parse::<u16>().map_err(|_| {
+                SecurityError::InvalidHost(format!("Invalid port syntax in host '{trimmed}'"))
+            })?;
             if let Some(expected_port) = self.permitted_port {
                 if parsed_port != expected_port {
                     return Err(SecurityError::InvalidHost(format!(
@@ -106,9 +106,9 @@ impl SecurityPolicy {
         }
         // Unconditionally validate port syntax whenever a port is supplied
         if let Some(p_str) = port_part {
-            let parsed_port = p_str
-                .parse::<u16>()
-                .map_err(|_| SecurityError::DisallowedOrigin(format!("Invalid port syntax in origin '{orig}'")))?;
+            let parsed_port = p_str.parse::<u16>().map_err(|_| {
+                SecurityError::DisallowedOrigin(format!("Invalid port syntax in origin '{orig}'"))
+            })?;
             if let Some(expected_port) = self.permitted_port {
                 if parsed_port != expected_port {
                     return Err(SecurityError::DisallowedOrigin(format!(
@@ -129,7 +129,9 @@ impl SecurityPolicy {
         headers: &HashMap<String, String>,
     ) -> Result<(), SecurityError> {
         // 1. Host check is strictly mandatory for all HTTP requests
-        let host = headers.get("host").ok_or_else(|| SecurityError::InvalidHost("Missing Host header".to_string()))?;
+        let host = headers
+            .get("host")
+            .ok_or_else(|| SecurityError::InvalidHost("Missing Host header".to_string()))?;
         self.validate_host(host)?;
 
         // 2. Origin check
@@ -141,7 +143,11 @@ impl SecurityPolicy {
             let token = headers
                 .get("x-session-token")
                 .map(|s| s.as_str())
-                .or_else(|| headers.get("authorization").and_then(|a| a.strip_prefix("Bearer ")));
+                .or_else(|| {
+                    headers
+                        .get("authorization")
+                        .and_then(|a| a.strip_prefix("Bearer "))
+                });
             if token != Some(&self.session_token) {
                 return Err(SecurityError::InvalidSessionToken);
             }
@@ -162,7 +168,10 @@ impl SecurityPolicy {
     /// - Cache-Control: no-store
     pub fn response_security_headers() -> Vec<(&'static str, &'static str)> {
         vec![
-            ("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"),
+            (
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+            ),
             ("X-Frame-Options", "DENY"),
             ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),

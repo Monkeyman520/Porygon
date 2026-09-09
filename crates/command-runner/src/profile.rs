@@ -47,7 +47,7 @@ impl Default for ResourceLimits {
         Self {
             max_memory_bytes: 512 * 1024 * 1024, // 512 MiB
             timeout_seconds: 60,
-            max_output_bytes: 10 * 1024 * 1024,   // 10 MiB
+            max_output_bytes: 10 * 1024 * 1024, // 10 MiB
         }
     }
 }
@@ -90,7 +90,9 @@ impl CommandProfile {
     /// Computes SHA256 of the binary currently located at `executable_path` and verifies it matches `expected_sha256`.
     pub fn verify_executable_integrity(&self) -> Result<String, ProfileError> {
         if !self.executable_path.exists() {
-            return Err(ProfileError::ExecutableNotFound(self.executable_path.clone()));
+            return Err(ProfileError::ExecutableNotFound(
+                self.executable_path.clone(),
+            ));
         }
 
         let bytes = std::fs::read(&self.executable_path)?;
@@ -178,7 +180,10 @@ impl CommandProfile {
         }
         #[cfg(unix)]
         {
-            env.insert("PATH".to_string(), "/usr/bin:/bin:/usr/local/bin".to_string());
+            env.insert(
+                "PATH".to_string(),
+                "/usr/bin:/bin:/usr/local/bin".to_string(),
+            );
         }
 
         // Include only explicitly allowed environment variables from host if present

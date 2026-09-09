@@ -71,7 +71,9 @@ impl ShadowWorkspace {
                     // On Windows without elevated privileges, write symlink target text as file fallback
                     if let Some(target) = &entry.symlink_target {
                         fs::write(&target_path, target.as_bytes()).map_err(|e| {
-                            VfsError::InvalidPath(format!("Failed to write symlink placeholder: {e}"))
+                            VfsError::InvalidPath(format!(
+                                "Failed to write symlink placeholder: {e}"
+                            ))
                         })?;
                     }
                 }
@@ -83,10 +85,8 @@ impl ShadowWorkspace {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(
-                        &target_path,
-                        fs::Permissions::from_mode(entry.mode),
-                    );
+                    let _ =
+                        fs::set_permissions(&target_path, fs::Permissions::from_mode(entry.mode));
                 }
             }
         }
@@ -136,8 +136,9 @@ impl ShadowWorkspace {
     /// Deletes the shadow workspace directory completely (simulating eviction / disposal).
     pub fn purge(&self) -> Result<(), VfsError> {
         if self.shadow_root.exists() {
-            fs::remove_dir_all(&self.shadow_root)
-                .map_err(|e| VfsError::InvalidPath(format!("Failed to purge shadow workspace: {e}")))?;
+            fs::remove_dir_all(&self.shadow_root).map_err(|e| {
+                VfsError::InvalidPath(format!("Failed to purge shadow workspace: {e}"))
+            })?;
         }
         Ok(())
     }

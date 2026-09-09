@@ -57,7 +57,10 @@ fn test_platform_key_provider_unix_fail_closed_without_secret_service() {
         if std::env::var("PORYGON_TEST_FAIL_CLOSED_CHILD").is_ok() {
             let raw_seed = b"production-attempt-seed-bytes";
             let res = PlatformKeyProvider::new_with_policy(raw_seed, false);
-            assert!(res.is_err(), "Must fail-closed with unreachable Secret Service daemon");
+            assert!(
+                res.is_err(),
+                "Must fail-closed with unreachable Secret Service daemon"
+            );
             match res.err().unwrap() {
                 domain::PortError::Crypto(msg) => {
                     assert!(msg.contains("Secret Service"));
@@ -74,11 +77,18 @@ fn test_platform_key_provider_unix_fail_closed_without_secret_service() {
             .arg("test_platform_key_provider_unix_fail_closed_without_secret_service")
             .arg("--nocapture")
             .env("PORYGON_TEST_FAIL_CLOSED_CHILD", "1")
-            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/nonexistent_dbus_socket_12345")
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                "unix:path=/tmp/nonexistent_dbus_socket_12345",
+            )
             .output()
             .expect("Failed to execute subprocess");
 
-        assert!(output.status.success(), "Subprocess fail-closed test failed:\n{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "Subprocess fail-closed test failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
 

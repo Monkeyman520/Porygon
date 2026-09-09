@@ -1,7 +1,7 @@
+use daemon::DaemonCoordinator;
 use daemon::backup::export::BackupExporter;
 use daemon::backup::manifest::BackupManifest;
 use daemon::backup::restore::BackupRestorer;
-use daemon::DaemonCoordinator;
 use std::path::Path;
 use thiserror::Error;
 

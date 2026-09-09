@@ -289,8 +289,20 @@ fn test_create_batch_with_baseline_transaction_rollback_on_entry_failure() {
     // Construct two entries with duplicate primary keys (batch_id, relative_path)
     // to trigger an explicit SQLite constraint failure on the second entry during the entries loop
     let entries = vec![
-        ("path/one.txt".to_string(), "digest-one".to_string(), 100, false, false),
-        ("path/one.txt".to_string(), "digest-two".to_string(), 200, true, false), // PRIMARY KEY violation!
+        (
+            "path/one.txt".to_string(),
+            "digest-one".to_string(),
+            100,
+            false,
+            false,
+        ),
+        (
+            "path/one.txt".to_string(),
+            "digest-two".to_string(),
+            200,
+            true,
+            false,
+        ), // PRIMARY KEY violation!
     ];
 
     // Call create_batch_with_baseline - MUST fail when inserting second entry
@@ -306,11 +318,25 @@ fn test_create_batch_with_baseline_transaction_rollback_on_entry_failure() {
 
     // Prove transaction atomicity: batch record (step 1) AND entry 1 (step 2a) MUST be completely rolled back!
     let reader = writer.open_reader().unwrap();
-    let mut stmt = reader.prepare("SELECT COUNT(*) FROM batches WHERE batch_id = ?1").unwrap();
-    let count_batches: i64 = stmt.query_row([batch_id.to_string()], |r| r.get(0)).unwrap();
-    assert_eq!(count_batches, 0, "Batch row must be rolled back on entry insertion failure!");
+    let mut stmt = reader
+        .prepare("SELECT COUNT(*) FROM batches WHERE batch_id = ?1")
+        .unwrap();
+    let count_batches: i64 = stmt
+        .query_row([batch_id.to_string()], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        count_batches, 0,
+        "Batch row must be rolled back on entry insertion failure!"
+    );
 
-    let mut entry_stmt = reader.prepare("SELECT COUNT(*) FROM baseline_entries WHERE batch_id = ?1").unwrap();
-    let count_entries: i64 = entry_stmt.query_row([batch_id.to_string()], |r| r.get(0)).unwrap();
-    assert_eq!(count_entries, 0, "First entry must be rolled back on second entry collision!");
+    let mut entry_stmt = reader
+        .prepare("SELECT COUNT(*) FROM baseline_entries WHERE batch_id = ?1")
+        .unwrap();
+    let count_entries: i64 = entry_stmt
+        .query_row([batch_id.to_string()], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        count_entries, 0,
+        "First entry must be rolled back on second entry collision!"
+    );
 }

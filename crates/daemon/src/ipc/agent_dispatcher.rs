@@ -44,7 +44,10 @@ impl AgentRpcDispatcher {
             return AgentRpcResponse::err(
                 req_id,
                 "FORBIDDEN_METHOD",
-                format!("Method '{}' is forbidden or unadvertised on the Agent endpoint", req.method),
+                format!(
+                    "Method '{}' is forbidden or unadvertised on the Agent endpoint",
+                    req.method
+                ),
                 false,
             );
         }
@@ -70,7 +73,9 @@ impl AgentRpcDispatcher {
                         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
                     AgentRpcResponse::ok(req_id, record.operation_id, record.state, res_val)
                 }
-                Ok(None) => AgentRpcResponse::err(req_id, "NOT_FOUND", "Operation not found", false),
+                Ok(None) => {
+                    AgentRpcResponse::err(req_id, "NOT_FOUND", "Operation not found", false)
+                }
                 Err(e) => AgentRpcResponse::err(req_id, "STATE_STORE_ERROR", e.to_string(), false),
             };
         }
@@ -78,7 +83,12 @@ impl AgentRpcDispatcher {
         // 2. Status / Query method: "get_batch_status"
         if req.method == "get_batch_status" {
             let Some(batch_id) = req.batch_id else {
-                return AgentRpcResponse::err(req_id, "INVALID_ARGUMENT", "batch_id is required", false);
+                return AgentRpcResponse::err(
+                    req_id,
+                    "INVALID_ARGUMENT",
+                    "batch_id is required",
+                    false,
+                );
             };
             return match self.coordinator.query_batch(batch_id) {
                 Ok(Some(record)) => AgentRpcResponse {
@@ -152,7 +162,12 @@ impl AgentRpcDispatcher {
             let req: AgentRpcRequest = match serde_json::from_slice(&frame) {
                 Ok(r) => r,
                 Err(e) => {
-                    let err_resp = AgentRpcResponse::err("unknown", "DESERIALIZATION_ERROR", e.to_string(), false);
+                    let err_resp = AgentRpcResponse::err(
+                        "unknown",
+                        "DESERIALIZATION_ERROR",
+                        e.to_string(),
+                        false,
+                    );
                     if let Ok(bytes) = serde_json::to_vec(&err_resp) {
                         let _ = write_frame(&mut stream, &bytes);
                     }

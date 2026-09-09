@@ -143,8 +143,12 @@ impl CrossStoreCoordinator {
 
         // Step 4 & 5: Commit all references and mark intent COMMITTED in ONE atomic SQLite transaction
         // Step 4 & 5: Commit all references and mark intent COMMITTED with CAS head advancement in ONE atomic SQLite transaction
-        self.state_store
-            .commit_linearized_batch(Some(intent_id), expected_parent_revision, blob_refs, changes)?;
+        self.state_store.commit_linearized_batch(
+            Some(intent_id),
+            expected_parent_revision,
+            blob_refs,
+            changes,
+        )?;
         let committed_ids = mutations.iter().map(|m| m.change.change_id).collect();
         Ok(committed_ids)
     }

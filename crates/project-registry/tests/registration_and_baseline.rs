@@ -163,7 +163,9 @@ fn test_ae2_baseline_capture_dirty_and_untracked_files_reconstructible() {
             .prepare("SELECT relative_path, blob_digest, size_bytes, is_untracked, requires_approval FROM baseline_entries WHERE batch_id = ?1 ORDER BY relative_path ASC")
             .unwrap();
         let rows: Vec<(String, String, i64, i64, i64)> = stmt
-            .query_map([batch_id.to_string()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .query_map([batch_id.to_string()], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
@@ -186,7 +188,8 @@ fn test_ae2_baseline_capture_dirty_and_untracked_files_reconstructible() {
     drop(state_writer);
 
     // Re-instantiate a fresh StateStoreWriter instance pointing to the exact same SQLite database file
-    let restarted_writer = Arc::new(StateStoreWriter::new(db_tmp.path(), hmac_key.clone()).unwrap());
+    let restarted_writer =
+        Arc::new(StateStoreWriter::new(db_tmp.path(), hmac_key.clone()).unwrap());
     let restarted_reader = restarted_writer.open_reader().unwrap();
 
     let mut verify_stmt = restarted_reader
@@ -197,7 +200,14 @@ fn test_ae2_baseline_capture_dirty_and_untracked_files_reconstructible() {
 
     let reconstructed: Vec<(String, String, String, i64, i64, i64)> = verify_stmt
         .query_map([batch_id.to_string()], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
         })
         .unwrap()
         .collect::<Result<_, _>>()
@@ -406,12 +416,7 @@ fn test_atomic_baseline_creation_failure_leaves_no_partial_batch() {
     let engine = BaselineCaptureEngine::new(blob_store, state_writer.clone());
     let project_key = b"32-byte-project-secret-key-1234!";
 
-    let res = engine.capture_baseline(
-        proj_id,
-        invalid_workspace_id,
-        repo_tmp.path(),
-        project_key,
-    );
+    let res = engine.capture_baseline(proj_id, invalid_workspace_id, repo_tmp.path(), project_key);
 
     // Capture baseline MUST fail due to SQLite constraint violation!
     assert!(res.is_err());
@@ -420,10 +425,15 @@ fn test_atomic_baseline_creation_failure_leaves_no_partial_batch() {
     let reader = state_writer.open_reader().unwrap();
     let mut count_stmt = reader.prepare("SELECT COUNT(*) FROM batches").unwrap();
     let batch_count: i64 = count_stmt.query_row([], |r| r.get(0)).unwrap();
-    assert_eq!(batch_count, 0, "No partial or orphaned batch must exist after failed baseline capture!");
+    assert_eq!(
+        batch_count, 0,
+        "No partial or orphaned batch must exist after failed baseline capture!"
+    );
 
     // Verify baseline_entries table is also completely clean
-    let mut entry_stmt = reader.prepare("SELECT COUNT(*) FROM baseline_entries").unwrap();
+    let mut entry_stmt = reader
+        .prepare("SELECT COUNT(*) FROM baseline_entries")
+        .unwrap();
     let entry_count: i64 = entry_stmt.query_row([], |r| r.get(0)).unwrap();
     assert_eq!(entry_count, 0, "No orphaned baseline entries must exist!");
 }

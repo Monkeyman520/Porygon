@@ -64,12 +64,16 @@ fn test_concurrency_race_detection_during_baseline_capture() {
     let hook = Arc::new(|target_path: &std::path::Path| {
         if target_path.file_name().and_then(|s| s.to_str()) == Some("racing_file.txt") {
             // Mutate file length & mtime externally
-            fs::write(target_path, b"External modification race injected! Extra bytes.").unwrap();
+            fs::write(
+                target_path,
+                b"External modification race injected! Extra bytes.",
+            )
+            .unwrap();
         }
     });
 
-    let engine = BaselineCaptureEngine::new(blob_store, state_writer)
-        .with_read_intercept_hook(hook);
+    let engine =
+        BaselineCaptureEngine::new(blob_store, state_writer).with_read_intercept_hook(hook);
     let project_key = b"32-byte-project-secret-key-1234!";
 
     // Baseline capture MUST detect concurrent modification race and fail closed!

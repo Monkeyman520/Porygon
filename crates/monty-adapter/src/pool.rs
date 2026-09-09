@@ -12,15 +12,9 @@ pub enum PoolError {
     #[error("I/O error during worker management: {0}")]
     Io(#[from] std::io::Error),
     #[error("Worker binary digest mismatch: expected {expected}, actual {actual}")]
-    DigestMismatch {
-        expected: String,
-        actual: String,
-    },
+    DigestMismatch { expected: String, actual: String },
     #[error("Worker version mismatch: expected {expected}, actual {actual}")]
-    VersionMismatch {
-        expected: String,
-        actual: String,
-    },
+    VersionMismatch { expected: String, actual: String },
 }
 
 /// Information identifying a verified Monty worker binary.

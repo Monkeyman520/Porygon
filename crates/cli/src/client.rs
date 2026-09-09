@@ -21,7 +21,10 @@ pub struct ControlClient {
 }
 
 impl ControlClient {
-    pub fn new(control_endpoint_path: impl Into<String>, operator_principal: impl Into<String>) -> Self {
+    pub fn new(
+        control_endpoint_path: impl Into<String>,
+        operator_principal: impl Into<String>,
+    ) -> Self {
         let token = SessionToken::new(
             format!("tok-cli-{}", uuid::Uuid::now_v7()),
             EndpointRole::Control,
@@ -84,22 +87,30 @@ impl ControlClient {
             }),
         };
 
-        let req_bytes = serde_json::to_vec(&req)
-            .map_err(|e| ClientError::Framing(e.to_string()))?;
+        let req_bytes =
+            serde_json::to_vec(&req).map_err(|e| ClientError::Framing(e.to_string()))?;
         daemon::ipc::framing::write_frame(&mut stream, &req_bytes)
             .map_err(|e| ClientError::Framing(e.to_string()))?;
 
-        let resp_bytes = daemon::ipc::framing::read_frame(&mut stream, daemon::ipc::framing::DEFAULT_MAX_FRAME_BYTES)
-            .map_err(|e| ClientError::Framing(e.to_string()))?;
-        let resp: daemon::ipc::control_protocol::ControlRpcResponse = serde_json::from_slice(&resp_bytes)
-            .map_err(|e| ClientError::Framing(e.to_string()))?;
+        let resp_bytes = daemon::ipc::framing::read_frame(
+            &mut stream,
+            daemon::ipc::framing::DEFAULT_MAX_FRAME_BYTES,
+        )
+        .map_err(|e| ClientError::Framing(e.to_string()))?;
+        let resp: daemon::ipc::control_protocol::ControlRpcResponse =
+            serde_json::from_slice(&resp_bytes).map_err(|e| ClientError::Framing(e.to_string()))?;
 
         if !resp.success {
-            let msg = resp.error.map(|e| format!("[{}] {}", e.code, e.message)).unwrap_or_else(|| "Unknown control error".to_string());
+            let msg = resp
+                .error
+                .map(|e| format!("[{}] {}", e.code, e.message))
+                .unwrap_or_else(|| "Unknown control error".to_string());
             return Err(ClientError::DaemonError(msg));
         }
 
-        let op_id = resp.operation_id.ok_or_else(|| ClientError::DaemonError("Missing operation_id in response".to_string()))?;
+        let op_id = resp.operation_id.ok_or_else(|| {
+            ClientError::DaemonError("Missing operation_id in response".to_string())
+        })?;
         let state = resp.state.unwrap_or(domain::OperationState::Received);
         Ok((op_id, state))
     }

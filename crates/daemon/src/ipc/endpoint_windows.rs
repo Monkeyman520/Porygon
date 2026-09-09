@@ -8,8 +8,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
+    PIPE_WAIT,
 };
 #[derive(Debug, Error)]
 pub enum WindowsPipeError {
@@ -24,6 +24,7 @@ pub enum WindowsPipeError {
 /// Windows Named Pipe server endpoint enforcing local connection security (Spec §20).
 /// Flags: `PIPE_REJECT_REMOTE_CLIENTS` (blocks all network calls).
 pub struct WindowsPipeServer {
+    #[allow(dead_code)]
     pipe_name: String,
     handle: HANDLE,
 }
@@ -39,7 +40,8 @@ impl WindowsPipeServer {
 
         // Enforce PIPE_ACCESS_DUPLEX and PIPE_REJECT_REMOTE_CLIENTS
         let open_mode = PIPE_ACCESS_DUPLEX;
-        let pipe_mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
+        let pipe_mode =
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
 
         let handle = unsafe {
             CreateNamedPipeW(

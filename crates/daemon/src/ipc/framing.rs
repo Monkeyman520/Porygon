@@ -2,7 +2,7 @@ use std::io::{self, Read, Write};
 use thiserror::Error;
 
 pub const DEFAULT_MAX_FRAME_BYTES: usize = 16 * 1024 * 1024; // 16 MiB pre-allocation limit
-pub const DEFAULT_MAX_JSON_DEPTH: usize = 64;               // Bounded JSON nesting limit
+pub const DEFAULT_MAX_JSON_DEPTH: usize = 64; // Bounded JSON nesting limit
 
 #[derive(Debug, Error)]
 pub enum FramingError {

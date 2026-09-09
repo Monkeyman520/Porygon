@@ -138,8 +138,15 @@ impl ConstrainedGitRunner {
         envs: &[(&str, &str)],
     ) -> Result<Vec<u8>, GitError> {
         for (k, _) in envs {
-            if *k != "GIT_INDEX_FILE" && *k != "GIT_AUTHOR_NAME" && *k != "GIT_AUTHOR_EMAIL" && *k != "GIT_COMMITTER_NAME" && *k != "GIT_COMMITTER_EMAIL" {
-                return Err(GitError::SecurityOverrideAttempt(format!("Unauthorized env override: {k}")));
+            if *k != "GIT_INDEX_FILE"
+                && *k != "GIT_AUTHOR_NAME"
+                && *k != "GIT_AUTHOR_EMAIL"
+                && *k != "GIT_COMMITTER_NAME"
+                && *k != "GIT_COMMITTER_EMAIL"
+            {
+                return Err(GitError::SecurityOverrideAttempt(format!(
+                    "Unauthorized env override: {k}"
+                )));
             }
         }
         self.run_git_internal(repo_dir, args, envs, None)
@@ -162,8 +169,15 @@ impl ConstrainedGitRunner {
         stdin_bytes: &[u8],
     ) -> Result<Vec<u8>, GitError> {
         for (k, _) in envs {
-            if *k != "GIT_INDEX_FILE" && *k != "GIT_AUTHOR_NAME" && *k != "GIT_AUTHOR_EMAIL" && *k != "GIT_COMMITTER_NAME" && *k != "GIT_COMMITTER_EMAIL" {
-                return Err(GitError::SecurityOverrideAttempt(format!("Unauthorized env override: {k}")));
+            if *k != "GIT_INDEX_FILE"
+                && *k != "GIT_AUTHOR_NAME"
+                && *k != "GIT_AUTHOR_EMAIL"
+                && *k != "GIT_COMMITTER_NAME"
+                && *k != "GIT_COMMITTER_EMAIL"
+            {
+                return Err(GitError::SecurityOverrideAttempt(format!(
+                    "Unauthorized env override: {k}"
+                )));
             }
         }
         self.run_git_internal(repo_dir, args, envs, Some(stdin_bytes))

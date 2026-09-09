@@ -45,15 +45,14 @@ fn test_startup_reconciliation_reclaims_stale_leases_and_cleans_temporaries() {
     // 2. Plant dangling temporary blobs in blob_dir/tmp
     let tmp_dir = blob_dir.join("tmp");
     fs::create_dir_all(&tmp_dir).unwrap();
-    fs::write(tmp_dir.join("dangling_interrupted_write.tmp"), b"interrupted").unwrap();
+    fs::write(
+        tmp_dir.join("dangling_interrupted_write.tmp"),
+        b"interrupted",
+    )
+    .unwrap();
 
     // 3. Initialize Coordinator and run startup reconciliation
-    let coordinator = DaemonCoordinator::new(
-        state_writer.clone(),
-        &blob_dir,
-        10,
-        10,
-    );
+    let coordinator = DaemonCoordinator::new(state_writer.clone(), &blob_dir, 10, 10);
 
     let summary = coordinator.startup().unwrap();
 
@@ -67,7 +66,9 @@ fn test_startup_reconciliation_reclaims_stale_leases_and_cleans_temporaries() {
         .prepare("SELECT state, error_json FROM operations WHERE operation_id = ?1")
         .unwrap();
     let (state_str, err_json): (String, Option<String>) = stmt
-        .query_row(rusqlite::params![op_id.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(rusqlite::params![op_id.to_string()], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .unwrap();
     assert_eq!(state_str, "RECOVERY_REQUIRED");
     assert!(err_json.unwrap().contains("Worker lease expired"));
@@ -82,9 +83,15 @@ fn test_startup_reconciliation_reclaims_stale_leases_and_cleans_temporaries() {
         "AGENT",
         "digest-stale",
     );
-    let agent_token = daemon::SessionToken::new("agent-tok", daemon::EndpointRole::Agent, "agent", 3600);
+    let agent_token =
+        daemon::SessionToken::new("agent-tok", daemon::EndpointRole::Agent, "agent", 3600);
     let (returned_id, returned_state) = coordinator
-        .handle_admit_operation(daemon::EndpointRole::Agent, &agent_token, "read_file", req_duplicate)
+        .handle_admit_operation(
+            daemon::EndpointRole::Agent,
+            &agent_token,
+            "read_file",
+            req_duplicate,
+        )
         .unwrap();
 
     // Must return the existing original operation ID and its current state!

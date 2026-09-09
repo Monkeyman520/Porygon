@@ -68,16 +68,17 @@ impl SecretServiceBackend {
                 )));
             };
 
-            let secret_bytes = item
-                .get_secret()
-                .await
-                .map_err(|e| PortError::Crypto(format!("Failed to retrieve secret from item: {e}")))?;
+            let secret_bytes = item.get_secret().await.map_err(|e| {
+                PortError::Crypto(format!("Failed to retrieve secret from item: {e}"))
+            })?;
 
-            let hex_str = String::from_utf8(secret_bytes)
-                .map_err(|e| PortError::Crypto(format!("Invalid UTF-8 in retrieved secret: {e}")))?;
+            let hex_str = String::from_utf8(secret_bytes).map_err(|e| {
+                PortError::Crypto(format!("Invalid UTF-8 in retrieved secret: {e}"))
+            })?;
 
-            let seed = hex::decode(hex_str.trim())
-                .map_err(|e| PortError::Crypto(format!("Invalid hex encoding in retrieved secret: {e}")))?;
+            let seed = hex::decode(hex_str.trim()).map_err(|e| {
+                PortError::Crypto(format!("Invalid hex encoding in retrieved secret: {e}"))
+            })?;
 
             Ok(seed)
         })

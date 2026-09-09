@@ -18,7 +18,11 @@ pub struct StorageVisualizer;
 
 impl StorageVisualizer {
     /// Computes storage capacity bar showing soft warning (80%), hard limit (95%), recovery reserve, and GC triggers (Spec §19).
-    pub fn compute_view(logical_bytes: u64, physical_bytes: u64, total_quota_bytes: u64) -> StorageQuotaView {
+    pub fn compute_view(
+        logical_bytes: u64,
+        physical_bytes: u64,
+        total_quota_bytes: u64,
+    ) -> StorageQuotaView {
         // Recovery reserve: max(5% of quota, 2 GiB)
         let recovery_reserve = (total_quota_bytes / 20).max(2 * 1024 * 1024 * 1024);
         let soft_warning = (total_quota_bytes as f64 * 0.80) as u64;

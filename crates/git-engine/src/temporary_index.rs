@@ -35,24 +35,28 @@ impl TemporaryIndexContext {
 
     /// Initializes the temporary index from an existing tree or commit hash using `read-tree`.
     pub fn read_tree(&self, tree_ish: &str) -> Result<(), TemporaryIndexError> {
-        let envs = [("GIT_INDEX_FILE", self.index_path.to_str().unwrap_or_default())];
-        self.git_runner.run_git_with_env(
-            &self.repo_dir,
-            &["read-tree", tree_ish],
-            &envs,
-        )?;
+        let envs = [(
+            "GIT_INDEX_FILE",
+            self.index_path.to_str().unwrap_or_default(),
+        )];
+        self.git_runner
+            .run_git_with_env(&self.repo_dir, &["read-tree", tree_ish], &envs)?;
         Ok(())
     }
 
     /// Adds or updates a file directly in the temporary index via `git add`.
-    pub fn add_path(&self, worktree_dir: &Path, relative_path: &Path) -> Result<(), TemporaryIndexError> {
-        let envs = [("GIT_INDEX_FILE", self.index_path.to_str().unwrap_or_default())];
+    pub fn add_path(
+        &self,
+        worktree_dir: &Path,
+        relative_path: &Path,
+    ) -> Result<(), TemporaryIndexError> {
+        let envs = [(
+            "GIT_INDEX_FILE",
+            self.index_path.to_str().unwrap_or_default(),
+        )];
         let path_str = relative_path.to_str().unwrap_or_default();
-        self.git_runner.run_git_with_env(
-            worktree_dir,
-            &["add", "--", path_str],
-            &envs,
-        )?;
+        self.git_runner
+            .run_git_with_env(worktree_dir, &["add", "--", path_str], &envs)?;
         Ok(())
     }
 
@@ -63,7 +67,10 @@ impl TemporaryIndexContext {
         blob_hash: &str,
         path: &Path,
     ) -> Result<(), TemporaryIndexError> {
-        let envs = [("GIT_INDEX_FILE", self.index_path.to_str().unwrap_or_default())];
+        let envs = [(
+            "GIT_INDEX_FILE",
+            self.index_path.to_str().unwrap_or_default(),
+        )];
         let mode_str = format!("{:o}", mode);
         let path_str = path.to_str().unwrap_or_default();
         // git update-index --add --cacheinfo <mode>,<sha1>,<path>
@@ -78,7 +85,10 @@ impl TemporaryIndexContext {
 
     /// Removes a file from the temporary index.
     pub fn remove_path(&self, path: &Path) -> Result<(), TemporaryIndexError> {
-        let envs = [("GIT_INDEX_FILE", self.index_path.to_str().unwrap_or_default())];
+        let envs = [(
+            "GIT_INDEX_FILE",
+            self.index_path.to_str().unwrap_or_default(),
+        )];
         let path_str = path.to_str().unwrap_or_default();
         self.git_runner.run_git_with_env(
             &self.repo_dir,
@@ -90,12 +100,13 @@ impl TemporaryIndexContext {
 
     /// Writes the temporary index into a new Git tree object using `git write-tree`.
     pub fn write_tree(&self) -> Result<String, TemporaryIndexError> {
-        let envs = [("GIT_INDEX_FILE", self.index_path.to_str().unwrap_or_default())];
-        let out = self.git_runner.run_git_with_env(
-            &self.repo_dir,
-            &["write-tree"],
-            &envs,
-        )?;
+        let envs = [(
+            "GIT_INDEX_FILE",
+            self.index_path.to_str().unwrap_or_default(),
+        )];
+        let out = self
+            .git_runner
+            .run_git_with_env(&self.repo_dir, &["write-tree"], &envs)?;
         let tree_hash = String::from_utf8_lossy(&out).trim().to_string();
         if tree_hash.len() < 40 {
             return Err(TemporaryIndexError::Parse(format!(

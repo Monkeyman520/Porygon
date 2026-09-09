@@ -6,19 +6,19 @@ use std::io;
 
 fn main() -> io::Result<()> {
     // Collect runtime configuration from environment or CLI flags
-    let endpoint_path = env::var("DAEMON_AGENT_ENDPOINT")
-        .unwrap_or_else(|_| {
-            #[cfg(windows)]
-            {
-                r"\\.\pipe\porygon_agent_default".to_string()
-            }
-            #[cfg(unix)]
-            {
-                "/tmp/porygon_agent_default.sock".to_string()
-            }
-        });
+    let endpoint_path = env::var("DAEMON_AGENT_ENDPOINT").unwrap_or_else(|_| {
+        #[cfg(windows)]
+        {
+            r"\\.\pipe\porygon_agent_default".to_string()
+        }
+        #[cfg(unix)]
+        {
+            "/tmp/porygon_agent_default.sock".to_string()
+        }
+    });
 
-    let operator_principal = env::var("AGENT_PRINCIPAL").unwrap_or_else(|_| "mcp-agent".to_string());
+    let operator_principal =
+        env::var("AGENT_PRINCIPAL").unwrap_or_else(|_| "mcp-agent".to_string());
 
     let project_id = env::var("PROJECT_ID")
         .ok()

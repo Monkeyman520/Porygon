@@ -34,7 +34,12 @@ pub struct AgentRpcError {
 }
 
 impl AgentRpcResponse {
-    pub fn ok(id: impl Into<String>, operation_id: OperationId, state: OperationState, result: Option<serde_json::Value>) -> Self {
+    pub fn ok(
+        id: impl Into<String>,
+        operation_id: OperationId,
+        state: OperationState,
+        result: Option<serde_json::Value>,
+    ) -> Self {
         Self {
             id: id.into(),
             success: true,
@@ -45,7 +50,12 @@ impl AgentRpcResponse {
         }
     }
 
-    pub fn err(id: impl Into<String>, code: impl Into<String>, message: impl Into<String>, retryable: bool) -> Self {
+    pub fn err(
+        id: impl Into<String>,
+        code: impl Into<String>,
+        message: impl Into<String>,
+        retryable: bool,
+    ) -> Self {
         Self {
             id: id.into(),
             success: false,

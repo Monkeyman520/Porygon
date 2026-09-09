@@ -82,7 +82,9 @@ fn test_mixed_eol_handling_and_preservation() {
     assert_eq!(decision.eol_source, EolDecisionSource::PreservedExisting);
 
     // Whole file replacement of mixed EOL without explicit decision fails
-    let err = engine.apply_format(&decision, mixed_bytes, true).unwrap_err();
+    let err = engine
+        .apply_format(&decision, mixed_bytes, true)
+        .unwrap_err();
     assert!(matches!(
         err,
         text_policy::PolicyResolutionError::MixedEolRequiresExplicitNormalization

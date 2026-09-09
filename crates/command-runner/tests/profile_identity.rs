@@ -1,6 +1,4 @@
-use command_runner::{
-    CommandProfile, CommandSandboxGrade, ProfileError, ProfileRunner,
-};
+use command_runner::{CommandProfile, CommandSandboxGrade, ProfileError, ProfileRunner};
 use sha2::{Digest, Sha256};
 use std::fs;
 use tempfile::TempDir;
@@ -17,12 +15,7 @@ fn test_executable_hash_verification_and_tampering_detection() {
     hasher.update(original_content);
     let original_sha256 = hex::encode(hasher.finalize());
 
-    let profile = CommandProfile::new(
-        "profile-test",
-        "Fake Tool",
-        &bin_path,
-        &original_sha256,
-    );
+    let profile = CommandProfile::new("profile-test", "Fake Tool", &bin_path, &original_sha256);
 
     // 1. Initial verification succeeds
     let verified = profile.verify_executable_integrity().unwrap();
@@ -35,7 +28,9 @@ fn test_executable_hash_verification_and_tampering_detection() {
     // 3. Verification must fail immediately with DigestMismatch
     let err = profile.verify_executable_integrity().unwrap_err();
     match err {
-        ProfileError::DigestMismatch { expected, actual, .. } => {
+        ProfileError::DigestMismatch {
+            expected, actual, ..
+        } => {
             assert_eq!(expected, original_sha256);
             assert_ne!(actual, original_sha256);
         }
@@ -57,18 +52,28 @@ fn test_argument_template_strict_validation() {
     ];
 
     // Valid arguments matching template exactly
-    assert!(profile.validate_arguments(&["--check", "--format", "src/main.rs"]).is_ok());
+    assert!(
+        profile
+            .validate_arguments(&["--check", "--format", "src/main.rs"])
+            .is_ok()
+    );
 
     // Injection attempt: flag injection in value placeholder
-    let err_flag = profile.validate_arguments(&["--check", "--format", "--evil-flag"]).unwrap_err();
+    let err_flag = profile
+        .validate_arguments(&["--check", "--format", "--evil-flag"])
+        .unwrap_err();
     assert!(matches!(err_flag, ProfileError::InvalidArguments(_)));
 
     // Mismatched fixed argument
-    let err_arg = profile.validate_arguments(&["--fix", "--format", "src/main.rs"]).unwrap_err();
+    let err_arg = profile
+        .validate_arguments(&["--fix", "--format", "src/main.rs"])
+        .unwrap_err();
     assert!(matches!(err_arg, ProfileError::InvalidArguments(_)));
 
     // Excess arguments
-    let err_excess = profile.validate_arguments(&["--check", "--format", "src/main.rs", "--extra"]).unwrap_err();
+    let err_excess = profile
+        .validate_arguments(&["--check", "--format", "src/main.rs", "--extra"])
+        .unwrap_err();
     assert!(matches!(err_excess, ProfileError::InvalidArguments(_)));
 }
 
@@ -101,5 +106,8 @@ fn test_environment_scrubbing() {
     assert!(!sanitized.contains_key("LD_PRELOAD"));
 
     // Explicitly allowed safe config is preserved
-    assert_eq!(sanitized.get("ALLOWED_SAFE_CONFIG").map(|s| s.as_str()), Some("safe-value-123"));
+    assert_eq!(
+        sanitized.get("ALLOWED_SAFE_CONFIG").map(|s| s.as_str()),
+        Some("safe-value-123")
+    );
 }

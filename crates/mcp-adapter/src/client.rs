@@ -76,8 +76,7 @@ impl AgentClient {
     /// Connects to the local OS Agent IPC endpoint (Spec §20).
     #[cfg(unix)]
     pub fn connect(&self) -> Result<std::os::unix::net::UnixStream, AgentClientError> {
-        std::os::unix::net::UnixStream::connect(&self.endpoint_path)
-            .map_err(AgentClientError::Io)
+        std::os::unix::net::UnixStream::connect(&self.endpoint_path).map_err(AgentClientError::Io)
     }
 
     /// Invokes a method on the daemon over an active duplex stream.

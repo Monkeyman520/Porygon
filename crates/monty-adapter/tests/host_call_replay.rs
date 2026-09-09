@@ -174,7 +174,10 @@ fn test_host_call_replay_without_duplicate_mutation_ae7() {
     let cb_count_after: i64 = stmt
         .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
         .unwrap();
-    assert_eq!(cb_count_after, 1, "Host call replay must not duplicate mutations!");
+    assert_eq!(
+        cb_count_after, 1,
+        "Host call replay must not duplicate mutations!"
+    );
     assert_eq!(vfs.current_head_sequence(), 1);
 
     // SIMULATE DIGEST MISMATCH:

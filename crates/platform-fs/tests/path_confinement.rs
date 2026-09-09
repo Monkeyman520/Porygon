@@ -92,7 +92,11 @@ fn test_open_confined_file_nested_relative_success() {
     // Open file through parent-handle relative traversal
     let rel = Path::new("a/b/c/nested.txt");
     let opened = open_confined_file(root, rel);
-    assert!(opened.is_ok(), "Parent-handle relative open of nested path must succeed: {:?}", opened.err());
+    assert!(
+        opened.is_ok(),
+        "Parent-handle relative open of nested path must succeed: {:?}",
+        opened.err()
+    );
 
     use std::io::Read;
     let mut buf = String::new();
@@ -140,11 +144,17 @@ fn test_probe_workspace_security_grade_conformance() {
     // probe strictly fails closed to ReadOnlyCompat and never claims false StrongWritable
     #[cfg(windows)]
     {
-        assert!(grade == domain::SecurityGrade::StrongWritable || grade == domain::SecurityGrade::ReadOnlyCompat);
+        assert!(
+            grade == domain::SecurityGrade::StrongWritable
+                || grade == domain::SecurityGrade::ReadOnlyCompat
+        );
     }
     #[cfg(unix)]
     {
-        assert!(grade == domain::SecurityGrade::StrongWritable || grade == domain::SecurityGrade::ReadOnlyCompat);
+        assert!(
+            grade == domain::SecurityGrade::StrongWritable
+                || grade == domain::SecurityGrade::ReadOnlyCompat
+        );
     }
 
     // Network / UNC path negative probe MUST always evaluate to ReadOnlyCompat

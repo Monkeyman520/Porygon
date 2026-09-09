@@ -82,8 +82,14 @@ impl PublishJournal {
         Ok(())
     }
 
-    pub fn record_barrier(conn: &Connection, batch_id: BatchId, barrier: &str) -> Result<(), JournalError> {
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+    pub fn record_barrier(
+        conn: &Connection,
+        batch_id: BatchId,
+        barrier: &str,
+    ) -> Result<(), JournalError> {
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
         conn.execute(
             "INSERT INTO publish_barriers (batch_id, barrier, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4)
@@ -93,7 +99,10 @@ impl PublishJournal {
         Ok(())
     }
 
-    pub fn get_barrier(conn: &Connection, batch_id: BatchId) -> Result<Option<String>, JournalError> {
+    pub fn get_barrier(
+        conn: &Connection,
+        batch_id: BatchId,
+    ) -> Result<Option<String>, JournalError> {
         let mut stmt = conn.prepare("SELECT barrier FROM publish_barriers WHERE batch_id = ?1")?;
         let mut rows = stmt.query(params![batch_id.to_string()])?;
         if let Some(row) = rows.next()? {
@@ -114,7 +123,9 @@ impl PublishJournal {
         temporary_path: Option<&Path>,
     ) -> Result<String, JournalError> {
         let journal_id = format!("pj-{}", uuid::Uuid::now_v7());
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
         conn.execute(
             "INSERT INTO publish_journal (
                 journal_id, batch_id, relative_path, change_type, before_blob, after_blob,
@@ -136,8 +147,14 @@ impl PublishJournal {
         Ok(journal_id)
     }
 
-    pub fn update_step(conn: &Connection, journal_id: &str, step: FilePublishStep) -> Result<(), JournalError> {
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+    pub fn update_step(
+        conn: &Connection,
+        journal_id: &str,
+        step: FilePublishStep,
+    ) -> Result<(), JournalError> {
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
         conn.execute(
             "UPDATE publish_journal SET step = ?1, updated_at = ?2 WHERE journal_id = ?3",
             params![step.as_str(), now, journal_id],
@@ -145,7 +162,10 @@ impl PublishJournal {
         Ok(())
     }
 
-    pub fn list_files_for_batch(conn: &Connection, batch_id: BatchId) -> Result<Vec<FilePublishRecord>, JournalError> {
+    pub fn list_files_for_batch(
+        conn: &Connection,
+        batch_id: BatchId,
+    ) -> Result<Vec<FilePublishRecord>, JournalError> {
         let mut stmt = conn.prepare(
             "SELECT journal_id, batch_id, relative_path, change_type, before_blob, after_blob, backup_path, temporary_path, step
              FROM publish_journal WHERE batch_id = ?1 ORDER BY created_at ASC",

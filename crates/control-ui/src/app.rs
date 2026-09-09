@@ -10,9 +10,9 @@ use publisher::CanonicalReviewArtifact;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
 use std::thread::{self, JoinHandle};
 
 /// Local sandboxed HTTP control server running strictly on loopback (Spec §18, §21.2, Plan U10).
@@ -202,13 +202,20 @@ fn handle_http_connection(
             SecurityError::InvalidSessionToken => 401,
             _ => 403,
         };
-        send_http_response(stream, status_code, "application/json", &format!(r#"{{"error":"{}"}}"#, err));
+        send_http_response(
+            stream,
+            status_code,
+            "application/json",
+            &format!(r#"{{"error":"{}"}}"#, err),
+        );
         return;
     }
 
     // 1. Real-time Server-Sent Events (SSE) push stream endpoint (Spec §18, Acceptance 3)
     if method == "GET" && path == "/api/events" {
-        let mut headers_resp = String::from("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n");
+        let mut headers_resp = String::from(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n",
+        );
         for (k, v) in SecurityPolicy::response_security_headers() {
             headers_resp.push_str(&format!("{}: {}\r\n", k, v));
         }
@@ -231,7 +238,11 @@ fn handle_http_connection(
     }
 
     if method == "GET" && path.starts_with("/api/storage") {
-        let view = StorageVisualizer::compute_view(500 * 1024 * 1024, 850 * 1024 * 1024, 1024 * 1024 * 1024);
+        let view = StorageVisualizer::compute_view(
+            500 * 1024 * 1024,
+            850 * 1024 * 1024,
+            1024 * 1024 * 1024,
+        );
         let body_json = serde_json::to_string(&view).unwrap_or_default();
         send_http_response(stream, 200, "application/json", &body_json);
         return;
@@ -242,7 +253,9 @@ fn handle_http_connection(
         if let Ok(b_uuid) = uuid::Uuid::parse_str(batch_id_str) {
             let batch_id = BatchId::from_uuid(b_uuid);
             if let Ok(reader) = coordinator.state_writer().open_reader() {
-                if let Ok(trace) = state_store::CausalTraceProjector::query_batch_trace(&reader, batch_id) {
+                if let Ok(trace) =
+                    state_store::CausalTraceProjector::query_batch_trace(&reader, batch_id)
+                {
                     let timeline = TraceVisualizer::build_timeline(&trace);
                     let body_json = serde_json::to_string(&timeline).unwrap_or_default();
                     send_http_response(stream, 200, "application/json", &body_json);
@@ -250,13 +263,20 @@ fn handle_http_connection(
                 }
             }
         }
-        send_http_response(stream, 404, "application/json", r#"{"error":"Trace not found"}"#);
+        send_http_response(
+            stream,
+            404,
+            "application/json",
+            r#"{"error":"Trace not found"}"#,
+        );
         return;
     }
 
     // Retrieve pending approval details for a batch: strictly requires an authentic registered canonical review artifact (Spec §18)
     if method == "GET" && path.starts_with("/api/approvals/batch/") {
-        let batch_id_str = path.strip_prefix("/api/approvals/batch/").unwrap_or_default();
+        let batch_id_str = path
+            .strip_prefix("/api/approvals/batch/")
+            .unwrap_or_default();
         let artifact_opt = artifacts.lock().get(batch_id_str).cloned();
         if let Some(artifact) = artifact_opt {
             let view = ApprovalVisualizer::prepare_view(&artifact, "manifest-digest-live", 3600);
@@ -265,7 +285,12 @@ fn handle_http_connection(
             return;
         }
 
-        send_http_response(stream, 404, "application/json", r#"{"error":"Canonical review artifact not found for batch"}"#);
+        send_http_response(
+            stream,
+            404,
+            "application/json",
+            r#"{"error":"Canonical review artifact not found for batch"}"#,
+        );
         return;
     }
 
@@ -275,14 +300,24 @@ fn handle_http_connection(
         match req_json {
             Ok(req) => {
                 if !req.user_presence_confirmed {
-                    send_http_response(stream, 400, "application/json", r#"{"error":"User presence proof required"}"#);
+                    send_http_response(
+                        stream,
+                        400,
+                        "application/json",
+                        r#"{"error":"User presence proof required"}"#,
+                    );
                     return;
                 }
 
                 let proj_id = match uuid::Uuid::parse_str(&req.project_id) {
                     Ok(u) => ProjectId::from_uuid(u),
                     Err(_) => {
-                        send_http_response(stream, 400, "application/json", r#"{"error":"Invalid project_id"}"#);
+                        send_http_response(
+                            stream,
+                            400,
+                            "application/json",
+                            r#"{"error":"Invalid project_id"}"#,
+                        );
                         return;
                     }
                 };
@@ -290,7 +325,12 @@ fn handle_http_connection(
                 let b_id = match uuid::Uuid::parse_str(&req.batch_id) {
                     Ok(u) => BatchId::from_uuid(u),
                     Err(_) => {
-                        send_http_response(stream, 400, "application/json", r#"{"error":"Invalid batch_id"}"#);
+                        send_http_response(
+                            stream,
+                            400,
+                            "application/json",
+                            r#"{"error":"Invalid batch_id"}"#,
+                        );
                         return;
                     }
                 };
@@ -301,17 +341,31 @@ fn handle_http_connection(
                     if let Some(art) = arts.get(&req.batch_id) {
                         art.clone()
                     } else {
-                        send_http_response(stream, 404, "application/json", r#"{"error":"Canonical review artifact not found for batch"}"#);
+                        send_http_response(
+                            stream,
+                            404,
+                            "application/json",
+                            r#"{"error":"Canonical review artifact not found for batch"}"#,
+                        );
                         return;
                     }
                 };
 
                 let view = ApprovalVisualizer::prepare_view(&artifact, &req.manifest_digest, 3600);
 
-                let approval = match ApprovalVisualizer::process_approval(&control_client.session_token().principal, &view, &req) {
+                let approval = match ApprovalVisualizer::process_approval(
+                    &control_client.session_token().principal,
+                    &view,
+                    &req,
+                ) {
                     Ok(a) => a,
                     Err(e) => {
-                        send_http_response(stream, 400, "application/json", &format!(r#"{{"error":"{}"}}"#, e));
+                        send_http_response(
+                            stream,
+                            400,
+                            "application/json",
+                            &format!(r#"{{"error":"{}"}}"#, e),
+                        );
                         return;
                     }
                 };
@@ -334,12 +388,22 @@ fn handle_http_connection(
                         send_http_response(stream, 200, "application/json", &res.to_string());
                     }
                     Err(e) => {
-                        send_http_response(stream, 500, "application/json", &format!(r#"{{"error":"Control IPC admission failed: {}"}}"#, e));
+                        send_http_response(
+                            stream,
+                            500,
+                            "application/json",
+                            &format!(r#"{{"error":"Control IPC admission failed: {}"}}"#, e),
+                        );
                     }
                 }
             }
             Err(e) => {
-                send_http_response(stream, 400, "application/json", &format!(r#"{{"error":"Invalid request payload: {}"}}"#, e));
+                send_http_response(
+                    stream,
+                    400,
+                    "application/json",
+                    &format!(r#"{{"error":"Invalid request payload: {}"}}"#, e),
+                );
             }
         }
         return;

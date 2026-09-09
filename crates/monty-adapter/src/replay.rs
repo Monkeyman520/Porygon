@@ -119,13 +119,11 @@ impl HostCallJournal {
         request_json: &str,
         result_json: &str,
     ) -> Result<String, ReplayError> {
-        let host_call_id = compute_host_call_id(
-            operation_id,
-            code_digest,
-            suspension_sequence,
-            call_digest,
-        );
-        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default();
+        let host_call_id =
+            compute_host_call_id(operation_id, code_digest, suspension_sequence, call_digest);
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
 
         conn.execute(
             "INSERT INTO monty_host_calls (

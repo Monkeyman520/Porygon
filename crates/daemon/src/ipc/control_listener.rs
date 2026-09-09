@@ -1,7 +1,7 @@
 use crate::coordinator::DaemonCoordinator;
 use crate::ipc::control_dispatcher::ControlRpcDispatcher;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use thiserror::Error;
 
@@ -40,13 +40,17 @@ impl ControlEndpointListener {
         self.running.load(Ordering::SeqCst)
     }
 
-    pub fn start(&mut self, coordinator: Arc<DaemonCoordinator>) -> Result<(), ControlListenerError> {
+    pub fn start(
+        &mut self,
+        coordinator: Arc<DaemonCoordinator>,
+    ) -> Result<(), ControlListenerError> {
         let endpoint_path = self.endpoint_path.clone();
         let dispatcher = Arc::new(ControlRpcDispatcher::new(coordinator));
         let running = self.running.clone();
         running.store(true, Ordering::SeqCst);
 
-        let (init_tx, init_rx) = std::sync::mpsc::sync_channel::<Result<(), ControlListenerError>>(1);
+        let (init_tx, init_rx) =
+            std::sync::mpsc::sync_channel::<Result<(), ControlListenerError>>(1);
 
         let handle = thread::spawn(move || {
             #[cfg(windows)]

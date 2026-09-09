@@ -20,7 +20,12 @@ fn test_real_time_event_updates_within_500ms_acceptance() {
     std::fs::create_dir_all(&blob_dir).unwrap();
 
     let state_writer = Arc::new(StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
-    let coordinator = Arc::new(DaemonCoordinator::new(state_writer.clone(), &blob_dir, 10, 10));
+    let coordinator = Arc::new(DaemonCoordinator::new(
+        state_writer.clone(),
+        &blob_dir,
+        10,
+        10,
+    ));
 
     let project_id = ProjectId::new_v7();
     let workspace_id = WorkspaceId::new_v7();
@@ -54,7 +59,8 @@ fn test_real_time_event_updates_within_500ms_acceptance() {
     let control_client = Arc::new(ControlClient::new(&ctl_pipe, "ui-operator"));
 
     // Start ControlUiServer
-    let mut ui_server = ControlUiServer::new(control_client, coordinator.clone(), "session-tok-realtime").unwrap();
+    let mut ui_server =
+        ControlUiServer::new(control_client, coordinator.clone(), "session-tok-realtime").unwrap();
     ui_server.start().unwrap();
     let ui_port = ui_server.port();
 

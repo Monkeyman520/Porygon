@@ -10,7 +10,9 @@ impl QueryCommand {
             OutputFormat::Json => serde_json::to_string_pretty(trace).unwrap_or_default(),
             OutputFormat::Jsonl => serde_json::to_string(trace).unwrap_or_default(),
             OutputFormat::Table | OutputFormat::Text | OutputFormat::Diff => {
-                let headers = ["OP ID", "STATE", "CHANGES", "ACTION", "PATH", "BEFORE", "AFTER"];
+                let headers = [
+                    "OP ID", "STATE", "CHANGES", "ACTION", "PATH", "BEFORE", "AFTER",
+                ];
                 let mut rows = Vec::new();
 
                 for op in &trace.operations {
@@ -26,8 +28,16 @@ impl QueryCommand {
                         ]);
                     } else {
                         for (idx, ch) in op.changes.iter().enumerate() {
-                            let op_cell = if idx == 0 { op.operation_id.to_string() } else { String::new() };
-                            let state_cell = if idx == 0 { op.state.clone() } else { String::new() };
+                            let op_cell = if idx == 0 {
+                                op.operation_id.to_string()
+                            } else {
+                                String::new()
+                            };
+                            let state_cell = if idx == 0 {
+                                op.state.clone()
+                            } else {
+                                String::new()
+                            };
                             rows.push(vec![
                                 op_cell,
                                 state_cell,

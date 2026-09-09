@@ -35,7 +35,10 @@ impl DiffViewer {
         let display_path = sanitize_presentation_path(&original_path_str);
 
         let has_confusables = display_path.contains("[CONFUSABLE:");
-        let has_bidi_overrides = display_path.contains("[U+202") || original_path_str.chars().any(|c| ('\u{202a}'..='\u{202e}').contains(&c));
+        let has_bidi_overrides = display_path.contains("[U+202")
+            || original_path_str
+                .chars()
+                .any(|c| ('\u{202a}'..='\u{202e}').contains(&c));
 
         let warning_badge = if item.is_binary {
             Some("BINARY CONTENT (UNRENDERED)".to_string())
@@ -84,10 +87,16 @@ impl DiffViewer {
     pub fn render_html(diff: &RenderedFileDiff) -> String {
         let mut html = String::new();
         html.push_str("<div class=\"file-diff-card\">\n");
-        html.push_str(&format!("  <div class=\"file-header\"><span class=\"file-path\">{}</span>", html_escape(&diff.display_path)));
+        html.push_str(&format!(
+            "  <div class=\"file-header\"><span class=\"file-path\">{}</span>",
+            html_escape(&diff.display_path)
+        ));
 
         if let Some(badge) = &diff.warning_badge {
-            html.push_str(&format!(" <span class=\"warning-badge badge-alert\">{}</span>", html_escape(badge)));
+            html.push_str(&format!(
+                " <span class=\"warning-badge badge-alert\">{}</span>",
+                html_escape(badge)
+            ));
         }
 
         html.push_str("</div>\n");
@@ -105,7 +114,11 @@ impl DiffViewer {
                 '-' => "diff-line-del",
                 _ => "diff-line-ctx",
             };
-            html.push_str(&format!("    <div class=\"line {}\">{}</div>\n", class_name, html_escape(&line.content)));
+            html.push_str(&format!(
+                "    <div class=\"line {}\">{}</div>\n",
+                class_name,
+                html_escape(&line.content)
+            ));
         }
         html.push_str("  </pre>\n</div>\n");
         html
