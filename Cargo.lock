@@ -606,6 +606,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "publisher"
+version = "0.1.0"
+dependencies = [
+ "command-runner",
+ "content-store",
+ "domain",
+ "hex",
+ "platform-fs",
+ "protocol",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "state-store",
+ "tempfile",
+ "text-policy",
+ "thiserror",
+ "time",
+ "uuid",
+ "windows-sys",
+ "workspace-engine",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"

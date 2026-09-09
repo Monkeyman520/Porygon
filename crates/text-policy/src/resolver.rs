@@ -196,7 +196,6 @@ impl TextPolicyEngine {
             ec4rs::property::Charset::Utf8Bom => "utf-8".to_string(),
             ec4rs::property::Charset::Utf16Be => "utf-16be".to_string(),
             ec4rs::property::Charset::Utf16Le => "utf-16le".to_string(),
-            _ => format!("{:?}", c).to_lowercase(),
         });
         let insert_final_newline = ec_props.insert_final_newline;
 
