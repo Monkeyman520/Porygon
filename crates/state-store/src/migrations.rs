@@ -182,6 +182,28 @@ pub const MIGRATIONS: &[Migration] = &[
         ALTER TABLE change_blobs ADD COLUMN attempt_id TEXT;
         "#,
     },
+    Migration {
+        version: 6,
+        name: "output_streams_and_projections",
+        sql: r#"
+        CREATE TABLE IF NOT EXISTS output_streams (
+            chunk_id TEXT PRIMARY KEY,
+            operation_id TEXT NOT NULL REFERENCES operations(operation_id),
+            attempt_id TEXT NOT NULL,
+            stream_kind TEXT NOT NULL CHECK (stream_kind IN ('STDOUT', 'STDERR')),
+            sequence INTEGER NOT NULL,
+            byte_count INTEGER NOT NULL,
+            chunk_digest TEXT NOT NULL,
+            payload_bytes BLOB,
+            status TEXT NOT NULL CHECK (status IN ('COMPLETE', 'TRUNCATED', 'LOST')),
+            created_at TEXT NOT NULL,
+            CONSTRAINT uq_attempt_stream_seq UNIQUE (attempt_id, stream_kind, sequence)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_output_streams_op ON output_streams(operation_id);
+        CREATE INDEX IF NOT EXISTS idx_output_streams_attempt ON output_streams(attempt_id, stream_kind);
+        "#,
+    },
 ];
 
 pub fn compute_checksum(sql: &str) -> String {
