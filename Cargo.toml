@@ -15,6 +15,7 @@ members = [
     "crates/command-runner",
     "crates/publisher",
     "crates/monty-adapter",
+    "crates/daemon",
     "crates/application",
 ]
 

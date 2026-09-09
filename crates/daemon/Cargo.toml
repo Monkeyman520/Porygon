@@ -1,0 +1,42 @@
+[package]
+name = "daemon"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+domain = { path = "../domain" }
+protocol = { path = "../protocol" }
+policy = { path = "../policy" }
+state-store = { path = "../state-store" }
+content-store = { path = "../content-store" }
+workspace-engine = { path = "../workspace-engine" }
+text-policy = { path = "../text-policy" }
+command-runner = { path = "../command-runner" }
+publisher = { path = "../publisher" }
+monty-adapter = { path = "../monty-adapter" }
+platform-fs = { path = "../platform-fs" }
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+uuid.workspace = true
+tokio = { workspace = true, features = ["full"] }
+sha2.workspace = true
+hex.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile = "3.12"
