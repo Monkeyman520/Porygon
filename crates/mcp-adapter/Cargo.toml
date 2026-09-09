@@ -1,0 +1,30 @@
+[package]
+name = "mcp-adapter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "mcp-adapter"
+path = "src/main.rs"
+
+[dependencies]
+domain = { path = "../domain" }
+protocol = { path = "../protocol" }
+policy = { path = "../policy" }
+state-store = { path = "../state-store" }
+daemon = { path = "../daemon" }
+workspace-engine = { path = "../workspace-engine" }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+
+[dev-dependencies]
+content-store = { path = "../content-store" }
+tempfile = "3.12"

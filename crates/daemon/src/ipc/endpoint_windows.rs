@@ -193,27 +193,45 @@ impl Write for WindowsPipeStream {
 pub fn connect_named_pipe(pipe_name: &str) -> io::Result<std::fs::File> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
     let name_wide: Vec<u16> = OsStr::new(pipe_name)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
 
-    let handle = unsafe {
-        CreateFileW(
-            name_wide.as_ptr(),
-            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
-            0,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            0,
-            std::ptr::null_mut(),
-        )
-    };
+    // Loop with bounded retry for ERROR_PIPE_BUSY (code 231)
+    let start = std::time::Instant::now();
+    let timeout = std::time::Duration::from_secs(5);
 
-    if handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
+    loop {
+        let handle = unsafe {
+            CreateFileW(
+                name_wide.as_ptr(),
+                FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+
+        if handle != INVALID_HANDLE_VALUE {
+            return unsafe { Ok(std::fs::File::from_raw_handle(handle as _)) };
+        }
+
+        let err = io::Error::last_os_error();
+        // 231 = ERROR_PIPE_BUSY, 2 = ERROR_FILE_NOT_FOUND (briefly while re-listening)
+        let raw_err = err.raw_os_error().unwrap_or(0);
+        if (raw_err == 231 || raw_err == 2) && start.elapsed() < timeout {
+            unsafe {
+                WaitNamedPipeW(name_wide.as_ptr(), 100);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            continue;
+        }
+
+        return Err(err);
     }
-
-    unsafe { Ok(std::fs::File::from_raw_handle(handle as _)) }
 }

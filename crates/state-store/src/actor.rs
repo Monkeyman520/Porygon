@@ -42,6 +42,8 @@ pub enum StateStoreError {
     ChannelClosed,
     #[error("Hash chain verification failed at sequence {sequence}")]
     AuditIntegrityViolation { sequence: u64 },
+    #[error("Malformed record in database: {0}")]
+    MalformedRecord(String),
 }
 
 pub enum DbCommand {
@@ -418,6 +420,179 @@ impl StateStoreWriter {
             })
             .map_err(|_| StateStoreError::ChannelClosed)?;
         rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Queries an operation record by OperationId.
+    pub fn get_operation(&self, operation_id: OperationId) -> Result<Option<crate::schema::OperationRecord>, StateStoreError> {
+        let conn = self.open_reader()?;
+        let mut stmt = conn.prepare(
+            "SELECT operation_id, project_id, workspace_id, batch_id, client_request_id,
+                    principal, capability_audience, request_digest, state, claim_generation,
+                    worker_lease_until, result_json, error_json, created_at, updated_at
+             FROM operations WHERE operation_id = ?1",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![operation_id.to_string()])?;
+        if let Some(r) = rows.next()? {
+            let op_id_str: String = r.get(0)?;
+            let proj_id_str: String = r.get(1)?;
+            let ws_id_str: Option<String> = r.get(2)?;
+            let b_id_str: Option<String> = r.get(3)?;
+            let client_req_str: String = r.get(4)?;
+            let principal: String = r.get(5)?;
+            let capability_audience: String = r.get(6)?;
+            let request_digest: String = r.get(7)?;
+            let state_str: String = r.get(8)?;
+            let claim_generation: u64 = r.get::<_, i64>(9)? as u64;
+            let worker_lease_until: Option<String> = r.get(10)?;
+            let result_json: Option<String> = r.get(11)?;
+            let error_json: Option<String> = r.get(12)?;
+            let created_at: String = r.get(13)?;
+            let updated_at: String = r.get(14)?;
+
+            let op_state = match state_str.as_str() {
+                "RECEIVED" => domain::OperationState::Received,
+                "VALIDATED" => domain::OperationState::Validated,
+                "WAITING_APPROVAL" => domain::OperationState::WaitingApproval,
+                "QUEUED" => domain::OperationState::Queued,
+                "CLAIMED" => domain::OperationState::Claimed,
+                "RUNNING" => domain::OperationState::Running,
+                "VERIFYING" => domain::OperationState::Verifying,
+                "SUCCEEDED" => domain::OperationState::Succeeded,
+                "FAILED" => domain::OperationState::Failed,
+                "CANCEL_REQUESTED" => domain::OperationState::CancelRequested,
+                "CANCELLED" => domain::OperationState::Cancelled,
+                "UNKNOWN" => domain::OperationState::Unknown,
+                "RECOVERY_REQUIRED" => domain::OperationState::RecoveryRequired,
+                other => return Err(StateStoreError::MalformedRecord(format!("Unknown operation state: {other}"))),
+            };
+
+            let operation_id = uuid::Uuid::parse_str(&op_id_str)
+                .map(OperationId::from_uuid)
+                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid operation_id UUID: {e}")))?;
+            let project_id = uuid::Uuid::parse_str(&proj_id_str)
+                .map(ProjectId::from_uuid)
+                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}")))?;
+            let workspace_id = match ws_id_str {
+                Some(s) => Some(uuid::Uuid::parse_str(&s).map(WorkspaceId::from_uuid).map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid workspace_id UUID: {e}"))
+                })?),
+                None => None,
+            };
+            let batch_id = match b_id_str {
+                Some(s) => Some(uuid::Uuid::parse_str(&s).map(BatchId::from_uuid).map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid batch_id UUID: {e}"))
+                })?),
+                None => None,
+            };
+
+            Ok(Some(crate::schema::OperationRecord {
+                operation_id,
+                project_id,
+                workspace_id,
+                batch_id,
+                client_request_id: domain::ClientRequestId::new(client_req_str),
+                principal,
+                capability_audience,
+                request_digest,
+                state: op_state,
+                claim_generation,
+                worker_lease_until,
+                result_json,
+                error_json,
+                created_at,
+                updated_at,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Queries an operation record by exact (principal, capability_audience, project_id, client_request_id) matching the UNIQUE constraint.
+    pub fn get_operation_by_client_request(
+        &self,
+        principal: &str,
+        capability_audience: &str,
+        project_id: ProjectId,
+        client_request_id: &domain::ClientRequestId,
+    ) -> Result<Option<crate::schema::OperationRecord>, StateStoreError> {
+        let conn = self.open_reader()?;
+        let mut stmt = conn.prepare(
+            "SELECT operation_id FROM operations
+             WHERE principal = ?1 AND capability_audience = ?2 AND project_id = ?3 AND client_request_id = ?4",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![
+            principal,
+            capability_audience,
+            project_id.to_string(),
+            client_request_id.as_str()
+        ])?;
+        if let Some(r) = rows.next()? {
+            let op_id_str: String = r.get(0)?;
+            let op_id = uuid::Uuid::parse_str(&op_id_str)
+                .map(OperationId::from_uuid)
+                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid operation_id UUID: {e}")))?;
+            self.get_operation(op_id)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Queries a batch record by BatchId.
+    pub fn get_batch(&self, batch_id: BatchId) -> Result<Option<crate::schema::BatchRecord>, StateStoreError> {
+        let conn = self.open_reader()?;
+        let mut stmt = conn.prepare(
+            "SELECT batch_id, workspace_id, project_id, state, base_commit_hash, head_revision, created_at, updated_at
+             FROM batches WHERE batch_id = ?1",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![batch_id.to_string()])?;
+        if let Some(r) = rows.next()? {
+            let b_id_str: String = r.get(0)?;
+            let ws_id_str: String = r.get(1)?;
+            let proj_id_str: String = r.get(2)?;
+            let state_str: String = r.get(3)?;
+            let base_commit_hash: Option<String> = r.get(4)?;
+            let head_revision: u64 = r.get::<_, i64>(5)? as u64;
+            let created_at: String = r.get(6)?;
+            let updated_at: String = r.get(7)?;
+
+            let batch_state = match state_str.as_str() {
+                "OPEN" => domain::BatchState::Open,
+                "PREPARING" => domain::BatchState::Preparing,
+                "SEALED" => domain::BatchState::Sealed,
+                "VALIDATING" => domain::BatchState::Validating,
+                "WAITING_APPROVAL" => domain::BatchState::WaitingApproval,
+                "PUBLISHING" => domain::BatchState::Publishing,
+                "PUBLISHED" => domain::BatchState::Published,
+                "ABORTING_QUOTA" => domain::BatchState::AbortingQuota,
+                "ABORTED_QUOTA" => domain::BatchState::AbortedQuota,
+                "CONFLICTED" => domain::BatchState::Conflicted,
+                "RECOVERY_REQUIRED" => domain::BatchState::RecoveryRequired,
+                other => return Err(StateStoreError::MalformedRecord(format!("Unknown batch state: {other}"))),
+            };
+
+            let batch_id = uuid::Uuid::parse_str(&b_id_str)
+                .map(BatchId::from_uuid)
+                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid batch_id UUID: {e}")))?;
+            let workspace_id = uuid::Uuid::parse_str(&ws_id_str)
+                .map(WorkspaceId::from_uuid)
+                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid workspace_id UUID: {e}")))?;
+            let project_id = uuid::Uuid::parse_str(&proj_id_str)
+                .map(ProjectId::from_uuid)
+                .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}")))?;
+
+            Ok(Some(crate::schema::BatchRecord {
+                batch_id,
+                workspace_id,
+                project_id,
+                state: batch_state,
+                base_commit_hash,
+                head_revision,
+                created_at,
+                updated_at,
+            }))
+        } else {
+            Ok(None)
+        }
     }
 }
 

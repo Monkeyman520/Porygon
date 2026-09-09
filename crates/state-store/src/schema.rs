@@ -79,3 +79,36 @@ impl ProjectRegistrationRequest {
         }
     }
 }
+
+/// Snapshot of an operation record stored in SQLite (Spec §8, §21.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperationRecord {
+    pub operation_id: OperationId,
+    pub project_id: ProjectId,
+    pub workspace_id: Option<WorkspaceId>,
+    pub batch_id: Option<BatchId>,
+    pub client_request_id: ClientRequestId,
+    pub principal: String,
+    pub capability_audience: String,
+    pub request_digest: String,
+    pub state: domain::OperationState,
+    pub claim_generation: u64,
+    pub worker_lease_until: Option<String>,
+    pub result_json: Option<String>,
+    pub error_json: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Snapshot of a batch record stored in SQLite (Spec §10.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchRecord {
+    pub batch_id: BatchId,
+    pub workspace_id: WorkspaceId,
+    pub project_id: ProjectId,
+    pub state: domain::BatchState,
+    pub base_commit_hash: Option<String>,
+    pub head_revision: u64,
+    pub created_at: String,
+    pub updated_at: String,
+}

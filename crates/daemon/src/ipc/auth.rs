@@ -30,6 +30,15 @@ pub enum EndpointRole {
     Control,
 }
 
+impl EndpointRole {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Agent => "AGENT",
+            Self::Control => "CONTROL",
+        }
+    }
+}
+
 /// OS-verified identity of the connected IPC peer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerIdentity {
