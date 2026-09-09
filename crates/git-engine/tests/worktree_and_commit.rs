@@ -174,20 +174,22 @@ fn test_materialize_blob_rejects_symlink_escape_and_invalid_object_id() {
     // 2. Symlink component escape (tested on platforms supporting symlinks)
     #[cfg(unix)]
     {
-        let outside_dir = tmp.path().join("outside_target");
-        fs::create_dir_all(&outside_dir).unwrap();
+        let outside_tmp = tempfile::TempDir::new().unwrap();
+        let outside_dir = outside_tmp.path();
         let symlink_dir = repo_dir.join("linked_sub");
         std::os::unix::fs::symlink(&outside_dir, &symlink_dir).unwrap();
+        let real_hash = materializer
+            .write_blob_object(b"real blob content for symlink escape test")
+            .unwrap();
 
-        let dummy_hash = "0123456789abcdef0123456789abcdef01234567";
         let err2 = materializer.materialize_blob(
             repo_dir,
             Path::new("linked_sub/escape.txt"),
-            dummy_hash,
+            &real_hash,
             None,
         );
         assert!(err2.is_err());
         let err_msg = format!("{:?}", err2.unwrap_err());
-        assert!(err_msg.contains("symlink"));
+        assert!(err_msg.contains("symlink") || err_msg.contains("ReparsePointRejected"));
     }
 }

@@ -65,7 +65,7 @@ pub fn resolve_confined_path(
                         .map_err(ConfinementError::Io)?;
                     if !canonical_target.starts_with(&canonical_root) {
                         return Err(ConfinementError::ReparsePointRejected(format!(
-                            "Component '{}' points outside workspace root: {} -> {}",
+                            "Component '{}' is a symlink pointing outside workspace root: {} -> {}",
                             name.to_string_lossy(),
                             current.display(),
                             canonical_target.display()
@@ -355,6 +355,7 @@ fn open_confined_file_windows(
 
         if is_last {
             let target_file = unsafe { File::from_raw_handle(child_handle as _) };
+            verify_windows_volume_confinement(workspace_root, &target_file)?;
             return Ok(target_file);
         } else {
             current_parent = child_handle;

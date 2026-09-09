@@ -12,6 +12,7 @@ policy = { path = "../policy" }
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+uuid = { workspace = true }
 sha2.workspace = true
 hex.workspace = true
 parking_lot.workspace = true
@@ -30,6 +31,16 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
+futures-lite = "2.3"
 
 [dev-dependencies]
 tempfile = "3.12"
+
+
+[[test]]
+name = "secret_service_live"
+path = "../../tests/platform-matrix/secret_service_live.rs"
+[[test]]
+name = "windows_confinement_race"
+path = "../../tests/platform-matrix/windows_confinement_race.rs"

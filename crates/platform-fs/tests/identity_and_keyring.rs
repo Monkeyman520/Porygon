@@ -53,16 +53,32 @@ fn test_platform_key_provider_dpapi_or_native_keyring() {
 fn test_platform_key_provider_unix_fail_closed_without_secret_service() {
     #[cfg(not(windows))]
     {
-        let raw_seed = b"production-attempt-seed-bytes";
-        // In production mode (allow_insecure_fallback = false), constructor strictly fails closed
-        let res = PlatformKeyProvider::new_with_policy(raw_seed, false);
-        assert!(res.is_err(), "Must fail-closed without Secret Service daemon");
-        match res.err().unwrap() {
-            domain::PortError::Crypto(msg) => {
-                assert!(msg.contains("Secret Service"));
+        // Child execution path
+        if std::env::var("PORYGON_TEST_FAIL_CLOSED_CHILD").is_ok() {
+            let raw_seed = b"production-attempt-seed-bytes";
+            let res = PlatformKeyProvider::new_with_policy(raw_seed, false);
+            assert!(res.is_err(), "Must fail-closed with unreachable Secret Service daemon");
+            match res.err().unwrap() {
+                domain::PortError::Crypto(msg) => {
+                    assert!(msg.contains("Secret Service"));
+                }
+                other => panic!("Expected PortError::Crypto, got {:?}", other),
             }
-            other => panic!("Expected PortError::Crypto, got {:?}", other),
+            return;
         }
+
+        // Parent execution path: spawns child process with an isolated invalid D-Bus socket path
+        let current_exe = std::env::current_exe().expect("Failed to get current_exe");
+        let output = std::process::Command::new(current_exe)
+            .arg("--exact")
+            .arg("test_platform_key_provider_unix_fail_closed_without_secret_service")
+            .arg("--nocapture")
+            .env("PORYGON_TEST_FAIL_CLOSED_CHILD", "1")
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/nonexistent_dbus_socket_12345")
+            .output()
+            .expect("Failed to execute subprocess");
+
+        assert!(output.status.success(), "Subprocess fail-closed test failed:\n{}", String::from_utf8_lossy(&output.stderr));
     }
 }
 

@@ -4,6 +4,11 @@
 pub mod confine;
 pub mod identity;
 pub mod keyring;
+#[cfg(unix)]
+pub mod secret_service;
+
+#[cfg(unix)]
+pub use secret_service::*;
 pub mod probe;
 
 pub use confine::*;

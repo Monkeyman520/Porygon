@@ -42,6 +42,7 @@ impl KeyProvider for SeedKeyProvider {
 }
 
 
+#[cfg(windows)]
 pub mod dpapi {
     use domain::PortError;
     use windows_sys::Win32::Foundation::LocalFree;
@@ -129,12 +130,16 @@ pub mod dpapi {
         Ok(result)
     }
 }
-
 /// OS-native PlatformKeyProvider (Spec §16.2).
 /// On Windows, master seeds/keys are protected via DPAPI (CryptProtectData).
-/// On Unix, master seeds are stored in memory pending Secret Service integration.
+/// On Unix, master seeds are stored in and retrieved from native D-Bus Secret Service (org.freedesktop.secrets).
 pub struct PlatformKeyProvider {
+    #[cfg(windows)]
     protected_master_seed: Vec<u8>,
+    #[cfg(not(windows))]
+    item_path: Option<String>,
+    #[cfg(not(windows))]
+    fallback_seed: Option<Vec<u8>>,
     cache: RwLock<HashMap<ProjectId, Vec<u8>>>,
 }
 
@@ -157,17 +162,29 @@ impl PlatformKeyProvider {
 
         #[cfg(not(windows))]
         {
-            // Per Spec §2, §4, §16.2: Unix KeyProvider requires OS Secret Service integration (org.freedesktop.secrets).
-            // In-memory plaintext seed fallback is strictly prohibited in non-test environments to prevent unencrypted key leakage.
-            if allow_insecure_fallback {
-                Ok(Self {
-                    protected_master_seed: raw_seed.to_vec(),
-                    cache: RwLock::new(HashMap::new()),
-                })
-            } else {
-                Err(PortError::Crypto(
-                    "Unix platform KeyProvider: Native D-Bus Secret Service (org.freedesktop.secrets) unavailable; fail-closed per Spec §2, §4".to_string(),
-                ))
+            let unique_item_id = format!("seed_{}", uuid::Uuid::now_v7());
+            // First attempt native D-Bus Secret Service connection & storage
+            match crate::secret_service::SecretServiceBackend::store_seed(&unique_item_id, raw_seed) {
+                Ok(()) => {
+                    Ok(Self {
+                        item_path: Some(unique_item_id),
+                        fallback_seed: None,
+                        cache: RwLock::new(HashMap::new()),
+                    })
+                }
+                Err(e) => {
+                    if allow_insecure_fallback {
+                        Ok(Self {
+                            item_path: None,
+                            fallback_seed: Some(raw_seed.to_vec()),
+                            cache: RwLock::new(HashMap::new()),
+                        })
+                    } else {
+                        Err(PortError::Crypto(format!(
+                            "Unix platform KeyProvider: Native D-Bus Secret Service (org.freedesktop.secrets) unavailable; fail-closed per Spec §2, §4. Error: {e}"
+                        )))
+                    }
+                }
             }
         }
     }
@@ -180,7 +197,13 @@ impl PlatformKeyProvider {
 
         #[cfg(not(windows))]
         {
-            Ok(self.protected_master_seed.clone())
+            if let Some(ref item_id) = self.item_path {
+                crate::secret_service::SecretServiceBackend::lookup_seed(item_id)
+            } else if let Some(ref seed) = self.fallback_seed {
+                Ok(seed.clone())
+            } else {
+                Err(PortError::Crypto("No master seed available in KeyProvider".to_string()))
+            }
         }
     }
 }

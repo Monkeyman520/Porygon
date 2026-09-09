@@ -51,7 +51,8 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
         .unwrap();
 
     let mut quota_config = QuotaConfig::default();
-    quota_config.min_recovery_reserve_bytes = 1024 * 1024; // 1 MiB reserve for test tempdir
+    quota_config.total_quota_bytes = 10 * 1024 * 1024; // 10 MiB quota for test environment
+    quota_config.min_recovery_reserve_bytes = 512 * 1024; // 512 KiB reserve
     let quota_manager = Arc::new(QuotaManager::new(quota_config));
     let blob_store = Arc::new(BlobStore::new(&blob_dir, quota_manager).unwrap());
 

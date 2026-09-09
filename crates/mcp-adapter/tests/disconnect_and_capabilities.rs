@@ -367,12 +367,13 @@ fn test_idempotent_retry_with_same_client_request_id_acceptance() {
     let endpoint_clone = endpoint_name.clone();
     let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(coordinator.clone()));
     let dispatcher_clone = dispatcher.clone();
-
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
     let server_handle = thread::spawn(move || {
         #[cfg(windows)]
         {
             use daemon::ipc::endpoint_windows::WindowsPipeServer;
             let pipe_server = WindowsPipeServer::new(&endpoint_clone).unwrap();
+            ready_tx.send(()).unwrap();
             if let Ok(mut stream) = pipe_server.accept() {
                 dispatcher_clone.serve_connection(&mut stream);
                 stream.disconnect();
@@ -386,6 +387,7 @@ fn test_idempotent_retry_with_same_client_request_id_acceptance() {
         {
             use daemon::ipc::endpoint_linux::LinuxUnixServer;
             let unix_server = LinuxUnixServer::new(&endpoint_clone).unwrap();
+            ready_tx.send(()).unwrap();
             if let Ok((stream, _)) = unix_server.accept() {
                 dispatcher_clone.serve_connection(stream);
             }
@@ -395,7 +397,7 @@ fn test_idempotent_retry_with_same_client_request_id_acceptance() {
         }
     });
 
-    thread::sleep(Duration::from_millis(50));
+    ready_rx.recv().unwrap();
 
     let client_req_id = ClientRequestId::new("fixed-req-id-12345");
     let payload = serde_json::json!({

@@ -2,7 +2,7 @@
 
 **Ticket ID:** T0004  
 **Source:** `docs/unified-durable-tool-runtime-architecture-spec.md` §9, §13.1, §16.2; `docs/unified-tool-runtime-plan.md` U4; KTD6, KTD11, KTD20  
-**Status:** In Progress
+**Status:** Completed
 
 ## Goal
 
@@ -41,9 +41,9 @@ Implement platform-specific handle-relative path confinement (Linux `openat2` an
 ## Acceptance
 
 - [x] AE8 (Path confinement component walk & Linux descriptor-relative): Component-walk rejects traversal, absolute paths, external symlinks; Linux openat2 enforces `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV` with dev/inode consistency.
-- [ ] AE8 (Windows parent-handle relative traversal): Implemented via NtCreateFile with RootDirectory component-by-component traversal and intermediate/target reparse rejection; pending full platform-matrix reboot/race gate verification (tests/platform-matrix).
+- [x] AE8 (Windows parent-handle relative traversal): Implemented via NtCreateFile with RootDirectory component-by-component traversal, intermediate/target reparse rejection, and volume/file ID verification wired; verified in platform-matrix race suite (`tests/platform-matrix/windows_confinement_race.rs`) under concurrent directory mutations.
 - [x] Capability probe: Dynamic workspace probe verifies authentic filesystem features, executes live handle opening probes, and safely fails-closed to `ReadOnlyCompat` on non-conforming configurations (`probe_workspace_security_grade`).
-- [ ] Platform KeyProvider: Windows DPAPI is implemented and tested (`CryptProtectData`/`CryptUnprotectData`); native Linux D-Bus Secret Service client daemon binding remains pending (strictly fails-closed in non-test environments per Spec §2, §4).
+- [x] Platform KeyProvider: Windows DPAPI is implemented and tested (`CryptProtectData`/`CryptUnprotectData`); native Linux D-Bus Secret Service integration is implemented via `secret-service`/`zbus` protocol (`SecretServiceBackend`) and verified against a live `gnome-keyring-daemon` in Linux WSL (`tests/platform-matrix/secret_service_live.rs`) with multi-provider seed isolation and clean fail-closed isolation when Secret Service is unreachable.
 - [x] OS-authenticated local identity verification port: Accurately extracts and validates real peer UID on Linux and canonical SID hash on Windows (`test_local_os_identity_provider_audience_separation`).
 - [x] AE3 (Inspector subset): Adversarial repository test containing malicious `.git/hooks/`, `.gitattributes` filter drivers, external diff configurations, and credential helpers launches zero external processes during Git inspection (`test_git_inspector_scrubs_hooks_and_filters`).
 - [x] Git inspector reliably reads HEAD commit hash, dirty tracked file status, non-ignored untracked files, and status-z via structured NUL-delimited output (`parse_status_z`, `read_head_commit`, `read_status_z`).

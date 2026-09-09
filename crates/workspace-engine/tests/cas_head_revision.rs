@@ -17,7 +17,10 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
     let enc_key = b"test-aes-key-1234567890123456789".to_vec();
 
     let state_writer = Arc::new(StateStoreWriter::new(&db_path, hmac_key).unwrap());
-    let quota = Arc::new(QuotaManager::new(QuotaConfig::default()));
+    let mut quota_config = QuotaConfig::default();
+    quota_config.total_quota_bytes = 10 * 1024 * 1024;
+    quota_config.min_recovery_reserve_bytes = 1024 * 1024; // 1 MiB reserve for test tempdir
+    let quota = Arc::new(QuotaManager::new(quota_config));
     let blob_store = Arc::new(BlobStore::new(&blob_dir, quota).unwrap());
 
     let proj_id = ProjectId::new_v7();
