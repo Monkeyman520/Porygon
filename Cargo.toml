@@ -16,6 +16,7 @@ members = [
     "crates/publisher",
     "crates/monty-adapter",
     "crates/daemon",
+    "crates/cli",
     "crates/application",
 ]
 
