@@ -2,6 +2,8 @@
 
 pub mod client;
 pub mod commands;
+pub mod service;
+pub use service::*;
 pub mod render;
 
 pub use client::*;

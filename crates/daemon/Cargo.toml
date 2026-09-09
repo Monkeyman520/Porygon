@@ -26,6 +26,10 @@ uuid.workspace = true
 tokio = { workspace = true, features = ["full"] }
 sha2.workspace = true
 hex.workspace = true
+hmac.workspace = true
+chacha20poly1305.workspace = true
+getrandom.workspace = true
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

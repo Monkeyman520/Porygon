@@ -204,6 +204,32 @@ pub const MIGRATIONS: &[Migration] = &[
         CREATE INDEX IF NOT EXISTS idx_output_streams_attempt ON output_streams(attempt_id, stream_kind);
         "#,
     },
+    Migration {
+        version: 7,
+        name: "database_epoch_and_checkpoints",
+        sql: r#"
+        CREATE TABLE IF NOT EXISTS database_epoch (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            epoch_counter INTEGER NOT NULL DEFAULT 1,
+            epoch_nonce TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        INSERT OR IGNORE INTO database_epoch (id, epoch_counter, epoch_nonce, updated_at)
+        VALUES (1, 1, 'initial-epoch-00000000', '1970-01-01T00:00:00Z');
+
+        CREATE TABLE IF NOT EXISTS audit_checkpoints (
+            checkpoint_id TEXT PRIMARY KEY,
+            sequence INTEGER NOT NULL REFERENCES audit_events(sequence),
+            database_epoch INTEGER NOT NULL,
+            audit_hash TEXT NOT NULL,
+            signature_hex TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_audit_checkpoints_seq ON audit_checkpoints(sequence);
+        "#,
+    },
 ];
 
 pub fn compute_checksum(sql: &str) -> String {

@@ -132,6 +132,10 @@ pub enum DbCommand {
         entries: Vec<(String, String, u64, bool, bool)>,
         reply: Sender<Result<(), StateStoreError>>,
     },
+    AdvanceDatabaseEpoch {
+        nonce: String,
+        reply: Sender<Result<u64, StateStoreError>>,
+    },
 }
 
 pub struct StateStoreWriter {
@@ -416,6 +420,26 @@ impl StateStoreWriter {
                 initial_state,
                 base_commit_hash,
                 entries,
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Queries the current database epoch counter and nonce (Spec §18, §24, R28).
+    pub fn get_database_epoch(&self) -> Result<(u64, String), StateStoreError> {
+        let conn = self.open_reader()?;
+        let mut stmt = conn.prepare("SELECT epoch_counter, epoch_nonce FROM database_epoch WHERE id = 1")?;
+        let res: (i64, String) = stmt.query_row([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok((res.0 as u64, res.1))
+    }
+
+    /// Advances the monotonic database epoch counter with a new nonce via the serialized writer actor.
+    pub fn advance_database_epoch(&self, new_nonce: impl Into<String>) -> Result<u64, StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::AdvanceDatabaseEpoch {
+                nonce: new_nonce.into(),
                 reply,
             })
             .map_err(|_| StateStoreError::ChannelClosed)?;
@@ -1178,6 +1202,21 @@ fn run_writer_loop(
 
                     tx.commit()?;
                     Ok(())
+                })();
+                let _ = reply.send(res);
+            }
+            DbCommand::AdvanceDatabaseEpoch { nonce, reply } => {
+                let res = (|| -> Result<u64, StateStoreError> {
+                    let now = OffsetDateTime::now_utc()
+                        .format(&Rfc3339)
+                        .unwrap_or_default();
+                    conn.execute(
+                        "UPDATE database_epoch SET epoch_counter = epoch_counter + 1, epoch_nonce = ?1, updated_at = ?2 WHERE id = 1",
+                        params![nonce, now],
+                    )?;
+                    let mut stmt = conn.prepare("SELECT epoch_counter FROM database_epoch WHERE id = 1")?;
+                    let counter: i64 = stmt.query_row([], |r| r.get(0))?;
+                    Ok(counter as u64)
                 })();
                 let _ = reply.send(res);
             }
