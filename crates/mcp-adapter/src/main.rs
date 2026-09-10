@@ -1,52 +1,78 @@
-use domain::{BatchId, ProjectId, WorkspaceId};
+use config::merger::resolve_config;
+use config::schema::CliOptions;
 use mcp_adapter::client::AgentClient;
-use mcp_adapter::server::McpStdioServer;
 use std::env;
 use std::io;
+use std::path::PathBuf;
 
 fn main() -> io::Result<()> {
-    // Collect runtime configuration from environment or CLI flags
-    let endpoint_path = env::var("DAEMON_AGENT_ENDPOINT").unwrap_or_else(|_| {
-        #[cfg(windows)]
-        {
-            r"\\.\pipe\porygon_agent_default".to_string()
+    // Parse arguments: --project-root <path>, --endpoint <path>, --principal <name>
+    let mut args = env::args().skip(1);
+    let mut project_root = None;
+    let mut endpoint = None;
+    let mut principal = None;
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--project-root" => {
+                project_root = args.next().map(PathBuf::from);
+            }
+            "--endpoint" => {
+                endpoint = args.next();
+            }
+            "--principal" => {
+                principal = args.next();
+            }
+            "-h" | "--help" => {
+                eprintln!(
+                    "Usage: mcp-adapter [--project-root <path>] [--endpoint <path>] [--principal <name>]"
+                );
+                return Ok(());
+            }
+            _ => {}
         }
-        #[cfg(unix)]
-        {
-            "/tmp/porygon_agent_default.sock".to_string()
+    }
+
+    let cli_opts = CliOptions {
+        daemon_endpoint: endpoint,
+        operator_principal: principal,
+        project_root: project_root.clone(),
+        project_id: None,
+        workspace_id: None,
+        allowed_tools: None,
+    };
+
+    let resolved = resolve_config(&cli_opts, project_root.as_deref()).map_err(|e| {
+        eprintln!("[mcp-adapter] Configuration error: {e}");
+        io::Error::new(io::ErrorKind::InvalidInput, e.to_string())
+    })?;
+
+    let project_id = match resolved.project_id {
+        Some(id) => id,
+        None => {
+            eprintln!(
+                "[mcp-adapter] Error: No project_id found in local configuration. Run 'porygon project register' to register this workspace."
+            );
+            std::process::exit(1);
         }
-    });
-
-    let operator_principal =
-        env::var("AGENT_PRINCIPAL").unwrap_or_else(|_| "mcp-agent".to_string());
-
-    let project_id = env::var("PROJECT_ID")
-        .ok()
-        .and_then(|s| uuid::Uuid::parse_str(&s).ok())
-        .map(ProjectId::from_uuid)
-        .unwrap_or_else(ProjectId::new_v7);
-
-    let workspace_id = env::var("WORKSPACE_ID")
-        .ok()
-        .and_then(|s| uuid::Uuid::parse_str(&s).ok())
-        .map(WorkspaceId::from_uuid);
+    };
 
     let batch_id = env::var("BATCH_ID")
         .ok()
         .and_then(|s| uuid::Uuid::parse_str(&s).ok())
-        .map(BatchId::from_uuid);
+        .map(domain::BatchId::from_uuid);
 
-    eprintln!("[mcp-adapter] starting stdio loop, connecting to endpoint '{endpoint_path}'");
+    eprintln!(
+        "[mcp-adapter] starting stdio loop, connecting to endpoint '{}' for project '{}'",
+        resolved.daemon_endpoint, project_id
+    );
 
-    let client = AgentClient::new(endpoint_path, operator_principal, project_id, workspace_id);
-    let mut server = McpStdioServer::new(client);
+    let client = AgentClient::new(
+        resolved.daemon_endpoint,
+        resolved.operator_principal,
+        project_id,
+        resolved.workspace_id,
+    );
 
-    if let Some(b) = batch_id {
-        server = server.with_batch(b);
-    }
-
-    let stdin = io::stdin();
-    let stdout = io::stdout();
-
-    server.run_stdio(stdin.lock(), stdout.lock())
+    mcp_adapter::run_stdio_server(client, batch_id)
 }

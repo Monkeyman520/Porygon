@@ -33,6 +33,57 @@ impl ControlRpcDispatcher {
         }
 
         match req.method.as_str() {
+            "register_project" => {
+                let workspace_path = match req.payload.get("workspace_path").and_then(|v| v.as_str()) {
+                    Some(p) => p,
+                    None => {
+                        return ControlRpcResponse::err(
+                            req_id,
+                            "INVALID_ARGUMENT",
+                            "workspace_path is required",
+                        );
+                    }
+                };
+                let project_name = req
+                    .payload
+                    .get("project_name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| {
+                        std::path::Path::new(workspace_path)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("project")
+                            .to_string()
+                    });
+
+                match self
+                    .coordinator
+                    .register_project(project_name, workspace_path)
+                {
+                    Ok((proj_id, registered)) => {
+                        let result_val = serde_json::json!({
+                            "project_id": proj_id.to_string(),
+                            "workspace_id": registered.workspace_id.to_string(),
+                            "canonical_root": registered.canonical_root.to_string_lossy().to_string(),
+                            "volume_id": registered.volume_id,
+                            "security_grade": format!("{:?}", registered.security_grade),
+                            "git_head_commit": registered.git_head_commit,
+                        });
+                        ControlRpcResponse {
+                            id: req_id,
+                            success: true,
+                            operation_id: None,
+                            state: None,
+                            result: Some(result_val),
+                            error: None,
+                        }
+                    }
+                    Err(e) => {
+                        ControlRpcResponse::err(req_id, "REGISTRATION_FAILED", e.to_string())
+                    }
+                }
+            }
             "approve_batch" => {
                 let Some(batch_id) = req.batch_id else {
                     return ControlRpcResponse::err(

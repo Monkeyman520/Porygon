@@ -147,7 +147,17 @@ impl AgentRpcDispatcher {
                 }
                 AgentRpcResponse::ok(req_id, op_id, state, result_json)
             }
-            Err(e) => AgentRpcResponse::err(req_id, "ADMISSION_FAILED", e.to_string(), false),
+            Err(e) => match &e {
+                crate::coordinator::CoordinatorError::ProjectNotFound(proj_id) => {
+                    AgentRpcResponse::err(
+                        req_id,
+                        "PROJECT_NOT_FOUND",
+                        format!("Project '{proj_id}' is not registered with the daemon"),
+                        false,
+                    )
+                }
+                _ => AgentRpcResponse::err(req_id, "ADMISSION_FAILED", e.to_string(), false),
+            },
         }
     }
 

@@ -14,6 +14,9 @@ Shared vocabulary and concept definitions for the **Unified Durable Tool Runtime
 - **Approval:** A cryptographic or durable human consent record bound to exact project, paths, tool capability set, manifest digest, and expiration.
 - **PolicyDecision:** A recorded evaluation of effective policy sources (hard deny, user policy, project policy, default policy).
 - **SecurityGrade:** The evaluated isolation level of a workspace (`StrongWritable` vs `ReadOnlyCompat`).
+- **Configuration Resolution:** A deterministic layered merge ($\text{CLI} > \text{Env} > \text{Project} > \text{Global} > \text{Defaults}$) yielding an authoritative runtime configuration profile.
+- **Untrusted Project Configuration:** Repository-resident configuration (`.porygon/config.toml` or `porygon.toml`) constrained by strict typed allowlisting; strictly prohibited from weakening confinement, policy, security grades, or quotas.
+- **Deterministic Request Token:** A client-supplied or derived idempotent request token (`client_request_id`) preserved across MCP stdio retries to prevent duplicate daemon execution.
 
 ## Storage & Execution Boundaries
 

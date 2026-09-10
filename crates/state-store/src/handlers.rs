@@ -160,6 +160,12 @@ pub fn admit_operation(
             }
         }
         Err(rusqlite::Error::QueryReturnedNoRows) => {
+            let mut check_stmt = conn.prepare("SELECT 1 FROM projects WHERE project_id = ?1")?;
+            let project_exists = check_stmt.exists(params![request.project_id.to_string()])?;
+            if !project_exists {
+                return Err(StateStoreError::ProjectNotFound(request.project_id));
+            }
+
             let now = current_timestamp_rfc3339();
             conn.execute(
                 "INSERT INTO operations (

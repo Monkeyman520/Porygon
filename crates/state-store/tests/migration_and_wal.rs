@@ -348,3 +348,29 @@ fn test_create_batch_with_baseline_transaction_rollback_on_entry_failure() {
         "First entry must be rolled back on second entry collision!"
     );
 }
+
+#[test]
+fn test_admit_operation_on_unregistered_project_fails_with_project_not_found() {
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    let hmac_key = b"secret-audit-key-123456789012345".to_vec();
+    let writer = StateStoreWriter::new(tmp.path(), hmac_key).unwrap();
+
+    let unregistered_proj_id = ProjectId::new_v7();
+    let admission_req = state_store::AdmissionRequest::new(
+        domain::OperationId::new_v7(),
+        unregistered_proj_id,
+        domain::ClientRequestId::new("test-client-req-1"),
+        "test-principal",
+        "AGENT",
+        "test-digest-sha256",
+    );
+
+    let res = writer.admit_operation(admission_req);
+    assert!(res.is_err());
+    match res.unwrap_err() {
+        StateStoreError::ProjectNotFound(id) => {
+            assert_eq!(id, unregistered_proj_id);
+        }
+        other => panic!("Expected StateStoreError::ProjectNotFound, got {other:?}"),
+    }
+}

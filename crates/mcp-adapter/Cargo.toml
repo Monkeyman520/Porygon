@@ -15,6 +15,7 @@ protocol = { path = "../protocol" }
 policy = { path = "../policy" }
 state-store = { path = "../state-store" }
 daemon = { path = "../daemon" }
+config = { path = "../config" }
 workspace-engine = { path = "../workspace-engine" }
 
 serde = { workspace = true }
@@ -28,3 +29,4 @@ hex = { workspace = true }
 [dev-dependencies]
 content-store = { path = "../content-store" }
 tempfile = "3.12"
+rusqlite = { workspace = true }

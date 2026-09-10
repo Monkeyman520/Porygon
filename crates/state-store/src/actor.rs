@@ -37,6 +37,8 @@ pub enum StateStoreError {
     },
     #[error("Operation not found: {0}")]
     OperationNotFound(String),
+    #[error("Project not found: {0}")]
+    ProjectNotFound(ProjectId),
     #[error("Actor channel closed")]
     ChannelClosed,
     #[error("Hash chain verification failed at sequence {sequence}")]
@@ -451,6 +453,11 @@ fn run_writer_loop(
             return;
         }
     };
+
+    if let Err(e) = conn.execute_batch("PRAGMA foreign_keys = ON;") {
+        let _ = init_tx.send(Err(StateStoreError::Sqlite(e)));
+        return;
+    }
 
     if let Err(e) = apply_migrations(&mut conn) {
         let _ = init_tx.send(Err(StateStoreError::Migration(e)));

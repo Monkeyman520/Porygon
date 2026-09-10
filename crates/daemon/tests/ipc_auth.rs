@@ -226,3 +226,99 @@ fn test_control_ipc_query_batch_trace_and_ownership_validation() {
 
     listener.stop();
 }
+
+#[test]
+fn test_control_ipc_register_project() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let db_path = tmp.path().join("state.db");
+    let blob_dir = tmp.path().join("blobs");
+    std::fs::create_dir_all(&blob_dir).unwrap();
+
+    let repo_dir = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    // Initialize git repo
+    let status = std::process::Command::new("git")
+        .arg("init")
+        .current_dir(&repo_dir)
+        .status()
+        .expect("git init failed");
+    assert!(status.success());
+    std::fs::write(repo_dir.join("README.md"), b"# Test Project\n").unwrap();
+    let runner = git_engine::ConstrainedGitRunner::default();
+    runner.run_git(&repo_dir, &["add", "README.md"]).unwrap();
+    runner
+        .run_git(
+            &repo_dir,
+            &[
+                "-c",
+                "user.name=Author",
+                "-c",
+                "user.email=author@example.com",
+                "commit",
+                "-m",
+                "Initial commit",
+            ],
+        )
+        .unwrap();
+
+    let hmac_key = b"secret-test-hmac-key-12345678901".to_vec();
+    let state_writer = Arc::new(StateStoreWriter::new(&db_path, hmac_key).unwrap());
+    let coordinator = Arc::new(DaemonCoordinator::new(state_writer, &blob_dir, 10, 10));
+
+    #[cfg(windows)]
+    let ctl_pipe = format!(r"\\.\pipe\porygon_ctl_reg_{}", uuid::Uuid::now_v7());
+    #[cfg(unix)]
+    let ctl_pipe = format!("/tmp/porygon_ctl_reg_{}.sock", uuid::Uuid::now_v7());
+
+    let mut listener = daemon::ipc::ControlEndpointListener::new(&ctl_pipe);
+    listener.start(coordinator).unwrap();
+
+    let client = daemon::ipc::ControlClient::new(&ctl_pipe, "control-operator");
+
+    // 1. Valid registration over Control IPC
+    let reg_result = client
+        .register_project(Some("My IPC Project"), &repo_dir)
+        .unwrap();
+    assert!(!reg_result.project_id.to_string().is_empty());
+    assert!(!reg_result.workspace_id.to_string().is_empty());
+    assert_eq!(
+        reg_result.canonical_root,
+        repo_dir.canonicalize().unwrap()
+    );
+    assert!(!reg_result.volume_id.is_empty());
+    assert!(!reg_result.git_head_commit.is_empty());
+
+    // Assert persistent state store records in SQLite
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let proj_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM projects WHERE project_id = ?1",
+            rusqlite::params![reg_result.project_id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(proj_count, 1, "Project record must be persisted in state store");
+
+    let ws_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM workspaces WHERE workspace_id = ?1 AND project_id = ?2",
+            rusqlite::params![
+                reg_result.workspace_id.to_string(),
+                reg_result.project_id.to_string()
+            ],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ws_count, 1, "Workspace record must be persisted in state store");
+
+    // 2. Non-git directory fails closed with error
+    let non_git_dir = tmp.path().join("non_git");
+    std::fs::create_dir_all(&non_git_dir).unwrap();
+    let err_res = client.register_project(Some("Fail Project"), &non_git_dir);
+    assert!(err_res.is_err());
+    let err_str = err_res.unwrap_err().to_string();
+    assert!(err_str.contains("REGISTRATION_FAILED"));
+
+    listener.stop();
+}

@@ -5,6 +5,10 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "porygon"
+path = "src/main.rs"
+
 [dependencies]
 domain = { path = "../domain" }
 protocol = { path = "../protocol" }
@@ -12,6 +16,9 @@ policy = { path = "../policy" }
 daemon = { path = "../daemon" }
 state-store = { path = "../state-store" }
 publisher = { path = "../publisher" }
+config = { path = "../config" }
+mcp-adapter = { path = "../mcp-adapter" }
+toml = { workspace = true }
 clap = { version = "4.5", features = ["derive"] }
 thiserror.workspace = true
 serde.workspace = true
@@ -25,3 +32,4 @@ hex.workspace = true
 tempfile = "3.12"
 content-store = { path = "../content-store" }
 rusqlite.workspace = true
+git-engine = { path = "../git-engine" }

@@ -22,10 +22,21 @@ pub enum CoordinatorError {
     Auth(#[from] AuthError),
     #[error("Lock error: {0}")]
     Lock(#[from] LockError),
+    #[error("Project not found: {0}")]
+    ProjectNotFound(domain::ProjectId),
     #[error("State store error: {0}")]
-    StateStore(#[from] StateStoreError),
+    StateStore(StateStoreError),
     #[error("Reconciliation error: {0}")]
     Reconciliation(#[from] ReconciliationError),
+}
+
+impl From<StateStoreError> for CoordinatorError {
+    fn from(err: StateStoreError) -> Self {
+        match err {
+            StateStoreError::ProjectNotFound(id) => CoordinatorError::ProjectNotFound(id),
+            other => CoordinatorError::StateStore(other),
+        }
+    }
 }
 
 #[allow(dead_code)]
@@ -84,6 +95,16 @@ impl DaemonCoordinator {
     pub fn state_reader(&self) -> &state_store::StateStoreReader {
         &self.state_reader
     }
+    /// Registers a logical project and its concrete workspace checkout in the state store (Spec §9, Plan U4).
+    pub fn register_project(
+        &self,
+        project_name: impl Into<String>,
+        workspace_path: impl AsRef<Path>,
+    ) -> Result<(domain::ProjectId, project_registry::RegisteredWorkspace), project_registry::RegistryError> {
+        let registry = project_registry::ProjectRegistryService::new(self.state_writer.clone());
+        registry.register_project(project_name, workspace_path)
+    }
+
 
     /// Queries an operation record by OperationId.
     pub fn query_operation(

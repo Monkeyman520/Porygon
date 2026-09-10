@@ -80,8 +80,19 @@ impl McpStdioServer {
                     ));
                 }
 
-                let client_req_id =
-                    ClientRequestId::new(format!("mcp-call-{}", uuid::Uuid::now_v7()));
+                let client_req_id = arguments
+                    .get("client_request_id")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| {
+                        params
+                            .get("_meta")
+                            .and_then(|m| m.get("client_request_id"))
+                            .and_then(|v| v.as_str())
+                    })
+                    .map(|s| ClientRequestId::new(s.to_string()))
+                    .unwrap_or_else(|| {
+                        ClientRequestId::new(format!("mcp-call-{}", uuid::Uuid::now_v7()))
+                    });
 
                 let call_res = match tool_name {
                     "read_file" => read_file::handle_read_file(
@@ -132,15 +143,33 @@ impl McpStdioServer {
                     }
                     Err(e) => {
                         eprintln!("[mcp-adapter] tool execution error for '{tool_name}': {e}");
-                        let result = serde_json::json!({
+                        let (error_text, error_code) = match &e {
+                            crate::client::AgentClientError::Daemon { code, message } => {
+                                if code == "PROJECT_NOT_FOUND" {
+                                    eprintln!(
+                                        "[mcp-adapter] Error: Project '{}' is not registered in the daemon. Run 'porygon project register' to register this workspace.",
+                                        self.client.project_id()
+                                    );
+                                }
+                                (message.clone(), Some(code.clone()))
+                            }
+                            _ => (e.to_string(), None),
+                        };
+
+                        let mut result = serde_json::json!({
                             "content": [
                                 {
                                     "type": "text",
-                                    "text": format!("Error executing {tool_name}: {e}")
+                                    "text": format!("Error executing {tool_name}: {error_text}")
                                 }
                             ],
                             "isError": true
                         });
+
+                        if let Some(code) = error_code {
+                            result["_meta"] = serde_json::json!({ "error_code": code });
+                        }
+
                         Some(JsonRpcResponse::success(req_id, result))
                     }
                 }

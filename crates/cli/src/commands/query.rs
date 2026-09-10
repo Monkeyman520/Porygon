@@ -1,6 +1,62 @@
 use crate::render::{OutputFormat, render_table};
 use state_store::CausalTraceRecord;
 
+
+#[derive(Debug, clap::Args)]
+pub struct QueryArgs {
+    #[command(subcommand)]
+    pub command: QuerySubcommand,
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum QuerySubcommand {
+    /// Query and render the causal trace for a batch
+    Trace {
+        #[arg(long)]
+        project_id: uuid::Uuid,
+        #[arg(long)]
+        batch_id: uuid::Uuid,
+        #[arg(long, default_value = "table")]
+        format: String,
+        #[arg(long)]
+        control_endpoint: Option<String>,
+        #[arg(long, default_value = "control-operator")]
+        principal: String,
+    },
+}
+
+impl QueryArgs {
+    pub fn run(&self) -> Result<(), Box<dyn std::error::Error>> {
+        match &self.command {
+            QuerySubcommand::Trace {
+                project_id,
+                batch_id,
+                format,
+                control_endpoint,
+                principal,
+            } => {
+                let endpoint = control_endpoint
+                    .clone()
+                    .or_else(|| std::env::var("PORYGON_CONTROL_ENDPOINT").ok())
+                    .unwrap_or_else(crate::commands::project::default_control_endpoint);
+                let client = daemon::ipc::client::ControlClient::new(&endpoint, principal);
+                let trace = client.query_batch_trace(
+                    domain::ProjectId::from_uuid(*project_id),
+                    domain::BatchId::from_uuid(*batch_id),
+                )?;
+                let output_fmt = match format.to_lowercase().as_str() {
+                    "json" => OutputFormat::Json,
+                    "jsonl" => OutputFormat::Jsonl,
+                    "diff" => OutputFormat::Diff,
+                    _ => OutputFormat::Table,
+                };
+                let rendered = QueryCommand::render_trace(&trace, output_fmt);
+                println!("{rendered}");
+                Ok(())
+            }
+        }
+    }
+}
 pub struct QueryCommand;
 
 impl QueryCommand {
