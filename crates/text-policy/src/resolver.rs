@@ -79,7 +79,6 @@ pub struct TextFormatDecision {
 
 /// Unified decision engine implementing the exact spec precedence hierarchy (Spec §12).
 pub struct TextPolicyEngine {
-    #[allow(dead_code)]
     workspace_root: PathBuf,
     ec_resolver: EditorConfigResolver,
     git_resolver: GitAttributesResolver,
@@ -93,6 +92,33 @@ impl TextPolicyEngine {
             ec_resolver: EditorConfigResolver::new(&root),
             git_resolver: GitAttributesResolver::new(&root),
         }
+    }
+
+    /// Returns the workspace root path.
+    pub fn workspace_root(&self) -> &Path {
+        &self.workspace_root
+    }
+
+    /// Validates a single path against explicit conflicts between EditorConfig and .gitattributes.
+    pub fn validate_path(
+        &self,
+        relative_path: &Path,
+    ) -> Result<(), crate::validator::ConflictValidationError> {
+        crate::validator::validate_path_conflict(&self.ec_resolver, &self.git_resolver, relative_path)
+    }
+
+    /// Validates all paths in a batch manifest to ensure no unresolvable conflicts exist before sealing.
+    pub fn validate_manifest<'a, I>(
+        &self,
+        paths: I,
+    ) -> Result<(), crate::validator::ConflictValidationError>
+    where
+        I: IntoIterator<Item = &'a Path>,
+    {
+        for path in paths {
+            self.validate_path(path)?;
+        }
+        Ok(())
     }
 
     /// Resolves the text format decision for a file given its content and whether it is new.

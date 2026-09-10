@@ -1,7 +1,7 @@
 use domain::BatchId;
 use git_engine::{
     ConstrainedGitRunner, GitError, SafeCommitBuilder, SafeObjectMaterializer,
-    TemporaryIndexContext, WorktreeJournal, WorktreeManager,
+    TemporaryIndexContext, WorktreeManager,
 };
 use rusqlite::Connection;
 use std::fs;
@@ -98,8 +98,8 @@ fn test_no_process_execution_ae3() {
         .unwrap();
 
     // 5. Worktree creation under adversarial configuration
-    let db_conn = Connection::open_in_memory().unwrap();
-    WorktreeJournal::init(&db_conn).unwrap();
+    let mut db_conn = Connection::open_in_memory().unwrap();
+    state_store::apply_migrations(&mut db_conn).unwrap();
     let wt_manager = WorktreeManager::new(repo_dir);
     let wt_dir = repo_dir.join("adversarial_wt");
 

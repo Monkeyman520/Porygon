@@ -61,8 +61,7 @@ fn test_write_action_text_policy_integration_and_decision_source() {
         )
         .unwrap();
 
-    let reader = state_writer.open_reader().unwrap();
-    let mut vfs = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let mut vfs = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
 
     // Initialize committer WITH the text policy engine!
     let policy_engine = Arc::new(TextPolicyEngine::new(root));
@@ -107,16 +106,9 @@ fn test_write_action_text_policy_integration_and_decision_source() {
         .unwrap();
     assert_eq!(file_resp.content, b"hello\r\nworld\r\n");
 
-    // Verify format_decision_source in SQLite change_blobs
-    let mut stmt = reader
-        .prepare(
-            "SELECT format_decision_source FROM change_blobs WHERE batch_id = ?1 AND sequence = 1",
-        )
-        .unwrap();
-    let source: String = stmt
-        .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
-        .unwrap();
-    assert_eq!(source, "editorconfig");
+    // Verify format_decision_source in SQLite change_blobs via typed reader snapshot
+    let snap = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
+    assert_eq!(snap.change_blobs[0].format_decision_source.as_deref(), Some("editorconfig"));
 
     // 2. Patch file: verify patch also records policy attribution and preserves formatting
     let op2 = OperationId::new_v7();
@@ -154,13 +146,6 @@ fn test_write_action_text_policy_integration_and_decision_source() {
         .unwrap();
     assert_eq!(patched_resp.content, b"hello\r\nporygon\r\n");
 
-    let mut stmt2 = reader
-        .prepare(
-            "SELECT format_decision_source FROM change_blobs WHERE batch_id = ?1 AND sequence = 2",
-        )
-        .unwrap();
-    let source2: String = stmt2
-        .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
-        .unwrap();
-    assert_eq!(source2, "editorconfig");
+    let snap2 = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
+    assert_eq!(snap2.change_blobs[1].format_decision_source.as_deref(), Some("editorconfig"));
 }

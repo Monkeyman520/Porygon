@@ -1,4 +1,7 @@
-use domain::{BatchState, IllegalTransitionError, OperationState};
+use domain::{
+    BatchState, IllegalTransitionError, OperationState, UnknownBatchStateError,
+    UnknownOperationStateError,
+};
 
 #[test]
 fn test_operation_state_transitions() {
@@ -67,4 +70,70 @@ fn test_batch_conflict_resolution() {
     batch = batch.transition_to(BatchState::Conflicted).unwrap();
     assert_eq!(batch, BatchState::Conflicted);
     assert!(batch.is_terminal());
+}
+
+#[test]
+fn test_operation_state_from_db_str_roundtrip_and_unknown_error() {
+    let all_states = [
+        OperationState::Received,
+        OperationState::Validated,
+        OperationState::WaitingApproval,
+        OperationState::Queued,
+        OperationState::Claimed,
+        OperationState::Running,
+        OperationState::Verifying,
+        OperationState::Succeeded,
+        OperationState::Failed,
+        OperationState::CancelRequested,
+        OperationState::Cancelled,
+        OperationState::Unknown,
+        OperationState::RecoveryRequired,
+    ];
+
+    for state in all_states {
+        let db_str = state.as_db_str();
+        let parsed: OperationState = db_str.parse().unwrap();
+        assert_eq!(parsed, state);
+        assert_eq!(OperationState::from_db_str(db_str).unwrap(), state);
+    }
+
+    let err: UnknownOperationStateError =
+        OperationState::from_db_str("INVALID_OPERATION_STATE").unwrap_err();
+    assert_eq!(
+        err,
+        UnknownOperationStateError("INVALID_OPERATION_STATE".to_string())
+    );
+    assert!(err.to_string().contains("INVALID_OPERATION_STATE"));
+}
+
+#[test]
+fn test_batch_state_from_db_str_roundtrip_and_unknown_error() {
+    let all_states = [
+        BatchState::Open,
+        BatchState::Preparing,
+        BatchState::Sealed,
+        BatchState::Validating,
+        BatchState::WaitingApproval,
+        BatchState::Publishing,
+        BatchState::Published,
+        BatchState::AbortingQuota,
+        BatchState::AbortedQuota,
+        BatchState::Conflicted,
+        BatchState::RecoveryRequired,
+    ];
+
+    for state in all_states {
+        let db_str = state.as_db_str();
+        let parsed: BatchState = db_str.parse().unwrap();
+        assert_eq!(parsed, state);
+        assert_eq!(BatchState::from_db_str(db_str).unwrap(), state);
+    }
+
+    let err: UnknownBatchStateError =
+        BatchState::from_db_str("INVALID_BATCH_STATE").unwrap_err();
+    assert_eq!(
+        err,
+        UnknownBatchStateError("INVALID_BATCH_STATE".to_string())
+    );
+    assert!(err.to_string().contains("INVALID_BATCH_STATE"));
 }

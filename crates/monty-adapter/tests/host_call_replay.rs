@@ -109,10 +109,9 @@ fn test_host_call_replay_without_duplicate_mutation_ae7() {
     let (_tmp, state_writer, blob_store, enc_key, proj_id, _ws_id, batch_id, op_id, d1) =
         setup_monty_fixture();
 
-    let db_conn = Connection::open_in_memory().unwrap();
-    HostCallJournal::init(&db_conn).unwrap();
-    let reader = state_writer.open_reader().unwrap();
-    let mut vfs = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let mut db_conn = Connection::open_in_memory().unwrap();
+    state_store::apply_migrations(&mut db_conn).unwrap();
+    let mut vfs = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
 
     let committer = Arc::new(BatchHeadCommitter::new(
         blob_store.clone(),
@@ -145,14 +144,9 @@ fn test_host_call_replay_without_duplicate_mutation_ae7() {
     assert!(matches!(resp1, MontyHostResponse::Ok(_)));
     assert_eq!(vfs.current_head_sequence(), 1);
 
-    // Verify exactly 1 ChangeBlob exists in state store
-    let mut stmt = reader
-        .prepare("SELECT count(*) FROM change_blobs WHERE batch_id = ?1")
-        .unwrap();
-    let cb_count_before: i64 = stmt
-        .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
-        .unwrap();
-    assert_eq!(cb_count_before, 1);
+    // Verify exactly 1 ChangeBlob exists in state store via typed snapshot
+    let snap = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
+    assert_eq!(snap.change_blobs.len(), 1);
 
     // SIMULATE WORKER CRASH & RESTART (AE7):
     // Worker restarts and re-executes sequence 1 with exact same code and call digest.
@@ -171,11 +165,9 @@ fn test_host_call_replay_without_duplicate_mutation_ae7() {
     assert_eq!(resp1, resp_replay);
 
     // Crucial check: NO duplicate mutation occurred! ChangeBlob count is STILL 1 and head_sequence is STILL 1
-    let cb_count_after: i64 = stmt
-        .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
-        .unwrap();
+    let snap_after = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
     assert_eq!(
-        cb_count_after, 1,
+        snap_after.change_blobs.len(), 1,
         "Host call replay must not duplicate mutations!"
     );
     assert_eq!(vfs.current_head_sequence(), 1);

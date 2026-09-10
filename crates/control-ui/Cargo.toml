@@ -12,7 +12,6 @@ policy = { path = "../policy" }
 state-store = { path = "../state-store" }
 daemon = { path = "../daemon" }
 publisher = { path = "../publisher" }
-cli = { path = "../cli" }
 parking_lot = { workspace = true }
 
 serde = { workspace = true }

@@ -49,25 +49,6 @@ pub struct WorktreeJournalRecord {
 pub struct WorktreeJournal;
 
 impl WorktreeJournal {
-    /// Ensures journal table exists in the database connection.
-    pub fn init(conn: &Connection) -> Result<(), JournalError> {
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS worktree_journal (
-                worktree_id TEXT PRIMARY KEY,
-                batch_id TEXT NOT NULL,
-                worktree_path TEXT NOT NULL UNIQUE,
-                branch_name TEXT,
-                locked INTEGER NOT NULL DEFAULT 1,
-                lock_reason TEXT,
-                status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'REMOVED')),
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_worktree_journal_batch ON worktree_journal(batch_id);
-            CREATE INDEX IF NOT EXISTS idx_worktree_journal_status ON worktree_journal(status);",
-        )?;
-        Ok(())
-    }
 
     /// Records worktree creation and locking.
     pub fn record_worktree_created(

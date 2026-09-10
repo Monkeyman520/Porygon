@@ -38,6 +38,7 @@ enum ActivePermit {
 /// content store, and worker pools (Spec §6, §20, §24).
 pub struct DaemonCoordinator {
     state_writer: Arc<StateStoreWriter>,
+    state_reader: state_store::StateStoreReader,
     lock_manager: ProjectLockManager,
     capacity_controller: CapacityController,
     shutdown_controller: ShutdownController,
@@ -52,8 +53,10 @@ impl DaemonCoordinator {
         agent_limit: usize,
         control_limit: usize,
     ) -> Self {
+        let state_reader = state_writer.reader();
         Self {
             state_writer,
+            state_reader,
             lock_manager: ProjectLockManager::new(),
             capacity_controller: CapacityController::new(agent_limit, control_limit),
             shutdown_controller: ShutdownController::new(),
@@ -78,12 +81,16 @@ impl DaemonCoordinator {
         &self.state_writer
     }
 
+    pub fn state_reader(&self) -> &state_store::StateStoreReader {
+        &self.state_reader
+    }
+
     /// Queries an operation record by OperationId.
     pub fn query_operation(
         &self,
         operation_id: OperationId,
     ) -> Result<Option<state_store::OperationRecord>, CoordinatorError> {
-        self.state_writer
+        self.state_reader
             .get_operation(operation_id)
             .map_err(CoordinatorError::from)
     }
@@ -96,7 +103,7 @@ impl DaemonCoordinator {
         project_id: domain::ProjectId,
         client_request_id: &domain::ClientRequestId,
     ) -> Result<Option<state_store::OperationRecord>, CoordinatorError> {
-        self.state_writer
+        self.state_reader
             .get_operation_by_client_request(
                 principal,
                 capability_audience,
@@ -111,14 +118,18 @@ impl DaemonCoordinator {
         &self,
         batch_id: domain::BatchId,
     ) -> Result<Option<state_store::BatchRecord>, CoordinatorError> {
-        self.state_writer
+        self.state_reader
             .get_batch(batch_id)
             .map_err(CoordinatorError::from)
     }
 
     /// Runs the startup reconciliation protocol before opening endpoints.
     pub fn startup(&self) -> Result<StartupReconciliationSummary, CoordinatorError> {
-        let reconciler = StartupReconciler::new(self.state_writer.clone(), &self.blob_dir);
+        let reconciler = StartupReconciler::new(
+            self.state_writer.clone(),
+            self.state_reader.clone(),
+            &self.blob_dir,
+        );
         let summary = reconciler.run_startup_sequence()?;
         Ok(summary)
     }

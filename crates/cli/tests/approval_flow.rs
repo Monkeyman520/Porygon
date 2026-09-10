@@ -78,16 +78,9 @@ fn test_cli_approval_flow_and_user_presence_enforcement() {
     assert_eq!(approval.canonical_artifact_digest, artifact_digest);
     assert_eq!(approval.user_principal, "security-admin");
 
-    // Verify operation was durably admitted in the database
-    let reader = state_writer.open_reader().unwrap();
-    let mut stmt = reader
-        .prepare("SELECT state FROM operations WHERE operation_id = ?1")
-        .unwrap();
-    let state_in_db: String = stmt
-        .query_row(rusqlite::params![op_id.to_string()], |r| r.get(0))
-        .unwrap();
-    assert_eq!(state_in_db, "RECEIVED");
-
+    // Verify operation was durably admitted in the database via typed reader
+    let op_rec = state_writer.reader().get_operation(op_id).unwrap().unwrap();
+    assert_eq!(op_rec.state, domain::OperationState::Received);
     // 3. Render approval in Table format
     let rendered = ApprovalCommand::render_approval(&approval, OutputFormat::Table);
     assert!(rendered.contains(&batch_id.to_string()));

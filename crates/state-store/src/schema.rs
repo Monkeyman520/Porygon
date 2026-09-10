@@ -112,3 +112,43 @@ pub struct BatchRecord {
     pub created_at: String,
     pub updated_at: String,
 }
+
+/// Baseline file entry stored in SQLite (Spec §10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaselineEntryRecord {
+    pub relative_path: String,
+    pub blob_digest: String,
+    pub size_bytes: u64,
+    pub is_untracked: bool,
+    pub requires_approval: bool,
+}
+
+/// Replayed change blob record stored in SQLite (Spec §11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeBlobRecord {
+    pub sequence: u64,
+    pub change_type: String,
+    pub original_path: String,
+    pub resolved_path: String,
+    pub project_relative_path: String,
+    pub before_blob: Option<String>,
+    pub after_blob: Option<String>,
+    pub patch_blob: Option<String>,
+    pub before_metadata_json: Option<String>,
+    pub after_metadata_json: Option<String>,
+    pub format_decision_source: Option<String>,
+    pub parent_revision: u64,
+    pub attempt_id: Option<String>,
+}
+
+/// Complete typed snapshot of a batch's VFS state for reconstructible views.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchVfsSnapshot {
+    pub batch_id: BatchId,
+    pub project_id: ProjectId,
+    pub workspace_id: WorkspaceId,
+    pub base_commit_hash: Option<String>,
+    pub head_revision: u64,
+    pub baseline_entries: Vec<BaselineEntryRecord>,
+    pub change_blobs: Vec<ChangeBlobRecord>,
+}

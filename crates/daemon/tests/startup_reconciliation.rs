@@ -60,18 +60,10 @@ fn test_startup_reconciliation_reclaims_stale_leases_and_cleans_temporaries() {
     assert_eq!(summary.stale_leases_reclaimed, 1);
     assert_eq!(summary.temporary_blobs_cleaned, 1);
 
-    // Verify operation in database was bumped to RECOVERY_REQUIRED
-    let reader = state_writer.open_reader().unwrap();
-    let mut stmt = reader
-        .prepare("SELECT state, error_json FROM operations WHERE operation_id = ?1")
-        .unwrap();
-    let (state_str, err_json): (String, Option<String>) = stmt
-        .query_row(rusqlite::params![op_id.to_string()], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .unwrap();
-    assert_eq!(state_str, "RECOVERY_REQUIRED");
-    assert!(err_json.unwrap().contains("Worker lease expired"));
+    // Verify operation in database was bumped to RECOVERY_REQUIRED via coordinator query
+    let op_rec = coordinator.query_operation(op_id).unwrap().unwrap();
+    assert_eq!(op_rec.state, domain::OperationState::RecoveryRequired);
+    assert!(op_rec.error_json.unwrap().contains("Worker lease expired"));
 
     // 4. Test Idempotent Client Reconnect (AE1):
     // Resubmitting same client request returns existing state without duplicating

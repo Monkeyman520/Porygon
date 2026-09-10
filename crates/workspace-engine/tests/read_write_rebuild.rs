@@ -90,8 +90,7 @@ fn test_read_write_rebuild_lifecycle() {
         .unwrap();
 
     // 2. Load VFS from SQLite
-    let reader = state_writer.open_reader().unwrap();
-    let mut vfs = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let mut vfs = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
     assert_eq!(vfs.list_files().len(), 1);
 
     let committer =
@@ -235,8 +234,7 @@ fn test_read_write_rebuild_lifecycle() {
     assert!(!shadow_dir.exists());
 
     // Reload BatchVfs fresh from SQLite!
-    let reader2 = state_writer.open_reader().unwrap();
-    let reloaded_vfs = BatchVfs::load_from_db(&reader2, batch_id).unwrap();
+    let reloaded_vfs = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
 
     assert_eq!(reloaded_vfs.list_files().len(), 2);
     assert_eq!(reloaded_vfs.current_head_sequence(), 2);

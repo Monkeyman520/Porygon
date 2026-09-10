@@ -2,6 +2,10 @@ use daemon::ipc::auth::{
     AuthError, EndpointRole, SessionToken, verify_method_permission, verify_session_role,
 };
 use std::thread;
+use daemon::DaemonCoordinator;
+use domain::{BatchId, ProjectId, WorkspaceId};
+use state_store::StateStoreWriter;
+use std::sync::Arc;
 
 #[test]
 fn test_same_user_impersonation_rejection_ae9() {
@@ -161,4 +165,64 @@ fn test_windows_named_pipe_duplex_framing_and_auth() {
     assert_eq!(response, b"ACK_RESPONSE");
 
     server_thread.join().unwrap();
+}
+
+#[test]
+fn test_control_ipc_query_batch_trace_and_ownership_validation() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let db_path = tmp.path().join("state.db");
+    let blob_dir = tmp.path().join("blobs");
+    std::fs::create_dir_all(&blob_dir).unwrap();
+
+    let hmac_key = b"secret-test-hmac-key-12345678901".to_vec();
+    let state_writer = Arc::new(StateStoreWriter::new(&db_path, hmac_key).unwrap());
+
+    let proj_id = ProjectId::new_v7();
+    state_writer.register_project(proj_id, "IPC Trace Project").unwrap();
+
+    let ws_id = WorkspaceId::new_v7();
+    state_writer
+        .register_workspace(ws_id, proj_id, "/trace/workspace", "vol-1", "STRONG_WRITABLE")
+        .unwrap();
+
+    let batch_id = BatchId::new_v7();
+    state_writer.create_batch(batch_id, ws_id, proj_id, None).unwrap();
+
+    let coordinator = Arc::new(DaemonCoordinator::new(state_writer, &blob_dir, 10, 10));
+
+    #[cfg(windows)]
+    let ctl_pipe = format!(r"\\.\pipe\porygon_ctl_trace_{}", uuid::Uuid::now_v7());
+    #[cfg(unix)]
+    let ctl_pipe = format!("/tmp/porygon_ctl_trace_{}.sock", uuid::Uuid::now_v7());
+
+    let mut listener = daemon::ipc::ControlEndpointListener::new(&ctl_pipe);
+    listener.start(coordinator).unwrap();
+
+    let client = daemon::ipc::ControlClient::new(&ctl_pipe, "control-operator");
+
+    // 1. Valid query over Control IPC returns authentic trace
+    let trace = client.query_batch_trace(proj_id, batch_id).unwrap();
+    assert_eq!(trace.batch_id, batch_id);
+    assert_eq!(trace.project_id, proj_id);
+
+    // 2. Project mismatch returns error
+    let other_proj_id = ProjectId::new_v7();
+    let mismatch_res = client.query_batch_trace(other_proj_id, batch_id);
+    assert!(mismatch_res.is_err());
+    let err_str = mismatch_res.unwrap_err().to_string();
+    assert!(err_str.contains("PROJECT_MISMATCH"));
+
+    // 3. Nonexistent batch returns NOT_FOUND error
+    let missing_batch = BatchId::new_v7();
+    let not_found_res = client.query_batch_trace(proj_id, missing_batch);
+    assert!(not_found_res.is_err());
+    let not_found_str = not_found_res.unwrap_err().to_string();
+    assert!(not_found_str.contains("NOT_FOUND"));
+
+    // 4. Agent role token attempting query_batch_trace must fail with auth/method rejection
+    let agent_token = SessionToken::new("tok-agent-illicit", EndpointRole::Agent, "agent-untrusted", 3600);
+    assert!(verify_method_permission(EndpointRole::Agent, "query_batch_trace").is_err());
+    assert!(verify_session_role(EndpointRole::Control, &agent_token).is_err());
+
+    listener.stop();
 }

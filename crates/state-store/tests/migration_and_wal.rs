@@ -63,17 +63,25 @@ fn test_migrations_fresh_and_incremental_v2_to_v3() {
     let writer = StateStoreWriter::new(tmp.path(), hmac_key).unwrap();
 
     // 3. Verify migration v3 and v4 were applied incrementally without checksum mismatch
-    let reader = writer.open_reader().unwrap();
+    let reader = Connection::open(tmp.path()).unwrap();
     let mut stmt = reader
         .prepare("SELECT max(version) FROM _schema_migrations")
         .unwrap();
     let max_v: u32 = stmt.query_row([], |r| r.get(0)).unwrap();
-    assert_eq!(max_v, 7);
+    assert_eq!(max_v, 8);
 
     let batch_head_col = reader.prepare("SELECT head_revision FROM batches");
     assert!(batch_head_col.is_ok());
     let cb_lineage_cols = reader.prepare("SELECT parent_revision, attempt_id FROM change_blobs");
     assert!(cb_lineage_cols.is_ok());
+    let wt_journal = reader.prepare("SELECT worktree_id, status FROM worktree_journal");
+    assert!(wt_journal.is_ok());
+    let host_calls = reader.prepare("SELECT host_call_id, suspension_sequence FROM monty_host_calls");
+    assert!(host_calls.is_ok());
+    let pub_journal = reader.prepare("SELECT journal_id, step FROM publish_journal");
+    assert!(pub_journal.is_ok());
+    let pub_barriers = reader.prepare("SELECT batch_id, barrier FROM publish_barriers");
+    assert!(pub_barriers.is_ok());
     // 4. Verify atomic registration persistence with git_commit_hash succeeds on the migrated database
     let proj_id = ProjectId::new_v7();
     let ws_id = WorkspaceId::new_v7();
@@ -317,7 +325,7 @@ fn test_create_batch_with_baseline_transaction_rollback_on_entry_failure() {
     assert!(res.is_err());
 
     // Prove transaction atomicity: batch record (step 1) AND entry 1 (step 2a) MUST be completely rolled back!
-    let reader = writer.open_reader().unwrap();
+    let reader = Connection::open(tmp.path()).unwrap();
     let mut stmt = reader
         .prepare("SELECT COUNT(*) FROM batches WHERE batch_id = ?1")
         .unwrap();

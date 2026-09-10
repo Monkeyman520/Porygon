@@ -87,8 +87,7 @@ fn test_stale_token_preserves_batch_head_and_no_partial_advance() {
         )
         .unwrap();
 
-    let reader = state_writer.open_reader().unwrap();
-    let mut vfs = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let mut vfs = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
     let committer =
         BatchHeadCommitter::new(blob_store.clone(), state_writer.clone(), enc_key.clone());
 
@@ -156,7 +155,7 @@ fn test_stale_token_preserves_batch_head_and_no_partial_advance() {
     assert!(vfs.get_file(std::path::Path::new("f2.txt")).is_none());
 
     // Verify batch head sequence in SQLite is STILL 1 and f2 was NOT committed
-    let reloaded = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let reloaded = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
     assert_eq!(reloaded.current_head_sequence(), 1);
     assert!(reloaded.get_file(std::path::Path::new("f2.txt")).is_none());
 }
@@ -190,8 +189,7 @@ fn test_symlink_and_mode_change_lifecycle() {
         )
         .unwrap();
 
-    let reader = state_writer.open_reader().unwrap();
-    let mut vfs = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let mut vfs = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
     let committer =
         BatchHeadCommitter::new(blob_store.clone(), state_writer.clone(), enc_key.clone());
 
@@ -251,26 +249,26 @@ fn test_symlink_and_mode_change_lifecycle() {
         )
         .unwrap();
     let sym_entry = vfs.get_file(std::path::Path::new("script.sh")).unwrap();
-    assert!(sym_entry.is_symlink);
+    assert!(sym_entry.is_symlink());
     assert_eq!(
-        sym_entry.symlink_target.as_deref(),
+        sym_entry.symlink_target(),
         Some("target/bin/script")
     );
 
     // Read symlink target bytes from blob store directly
     let target_bytes = blob_store
-        .get_blob(proj_id, &enc_key, &sym_entry.blob_digest)
+        .get_blob(proj_id, &enc_key, sym_entry.blob_digest())
         .unwrap();
     assert_eq!(target_bytes, b"target/bin/script");
 
     // Reconstruct VFS from DB
-    let reloaded = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let reloaded = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
     let reloaded_entry = reloaded
         .get_file(std::path::Path::new("script.sh"))
         .unwrap();
-    assert!(reloaded_entry.is_symlink);
+    assert!(reloaded_entry.is_symlink());
     assert_eq!(
-        reloaded_entry.symlink_target.as_deref(),
+        reloaded_entry.symlink_target(),
         Some("target/bin/script")
     );
 }
@@ -381,7 +379,9 @@ fn test_multi_file_patch_crash_isolation_ae10() {
     );
 
     // Reopen SQLite reader and verify no ChangeBlobs exist and intent is in PREPARING
-    let reader = state_writer.open_reader().unwrap();
+    // Reopen SQLite connection on test db path to verify no ChangeBlobs exist and intent is in PREPARING
+    let db_path = tmp.path().join("state.db");
+    let reader = rusqlite::Connection::open(&db_path).unwrap();
     let mut stmt = reader
         .prepare("SELECT count(*) FROM change_blobs WHERE batch_id = ?1")
         .unwrap();

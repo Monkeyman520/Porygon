@@ -59,7 +59,7 @@ fn test_project_registration_and_security_grade() {
     assert_eq!(registered.git_head_commit.len(), 40);
 
     // Verify git_commit_hash was durably persisted in workspaces table in SQLite
-    let reader = state_writer.open_reader().unwrap();
+    let reader = rusqlite::Connection::open(db_tmp.path()).unwrap();
     let mut stmt = reader
         .prepare("SELECT git_commit_hash FROM workspaces WHERE workspace_id = ?1")
         .unwrap();
@@ -158,7 +158,7 @@ fn test_ae2_baseline_capture_dirty_and_untracked_files_reconstructible() {
     // 6. Verify SQLite baseline_entries table accurately stores records for full post-crash reconstruction (AE2)
     // Query from read-only connection:
     {
-        let reader = state_writer.open_reader().unwrap();
+        let reader = rusqlite::Connection::open(db_tmp.path()).unwrap();
         let mut stmt = reader
             .prepare("SELECT relative_path, blob_digest, size_bytes, is_untracked, requires_approval FROM baseline_entries WHERE batch_id = ?1 ORDER BY relative_path ASC")
             .unwrap();
@@ -190,7 +190,7 @@ fn test_ae2_baseline_capture_dirty_and_untracked_files_reconstructible() {
     // Re-instantiate a fresh StateStoreWriter instance pointing to the exact same SQLite database file
     let restarted_writer =
         Arc::new(StateStoreWriter::new(db_tmp.path(), hmac_key.clone()).unwrap());
-    let restarted_reader = restarted_writer.open_reader().unwrap();
+    let restarted_reader = rusqlite::Connection::open(db_tmp.path()).unwrap();
 
     let mut verify_stmt = restarted_reader
         .prepare("SELECT b.state, be.relative_path, be.blob_digest, be.size_bytes, be.is_untracked, be.requires_approval 
@@ -284,7 +284,7 @@ fn test_baseline_protected_path_requires_approval_enters_waiting_approval() {
     assert!(env_entry.requires_approval);
 
     // Verify SQLite state store also reflects WAITING_APPROVAL
-    let reader = state_writer.open_reader().unwrap();
+    let reader = rusqlite::Connection::open(db_tmp.path()).unwrap();
     let mut stmt = reader
         .prepare("SELECT state FROM batches WHERE batch_id = ?1")
         .unwrap();
@@ -422,7 +422,7 @@ fn test_atomic_baseline_creation_failure_leaves_no_partial_batch() {
     assert!(res.is_err());
 
     // Verify that NO partial batch row was committed to SQLite batches table
-    let reader = state_writer.open_reader().unwrap();
+    let reader = rusqlite::Connection::open(db_tmp.path()).unwrap();
     let mut count_stmt = reader.prepare("SELECT COUNT(*) FROM batches").unwrap();
     let batch_count: i64 = count_stmt.query_row([], |r| r.get(0)).unwrap();
     assert_eq!(

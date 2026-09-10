@@ -1,5 +1,4 @@
 use domain::{BatchId, BlobDigest, FileMetadata, ProjectId, WorkspaceId};
-use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -41,15 +40,53 @@ pub enum VfsError {
 /// A resolved file entry in the batch virtual filesystem view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileVfsEntry {
-    pub relative_path: PathBuf,
-    pub blob_digest: BlobDigest,
-    pub size_bytes: u64,
-    pub mode: u32,
-    pub is_symlink: bool,
-    pub symlink_target: Option<String>,
-    pub is_untracked: bool,
-    pub requires_approval: bool,
-    pub last_change_sequence: u64,
+    pub(crate) relative_path: PathBuf,
+    pub(crate) blob_digest: BlobDigest,
+    pub(crate) size_bytes: u64,
+    pub(crate) mode: u32,
+    pub(crate) is_symlink: bool,
+    pub(crate) symlink_target: Option<String>,
+    pub(crate) is_untracked: bool,
+    pub(crate) requires_approval: bool,
+    pub(crate) last_change_sequence: u64,
+}
+
+impl FileVfsEntry {
+    pub fn relative_path(&self) -> &Path {
+        &self.relative_path
+    }
+
+    pub fn blob_digest(&self) -> &BlobDigest {
+        &self.blob_digest
+    }
+
+    pub fn size_bytes(&self) -> u64 {
+        self.size_bytes
+    }
+
+    pub fn mode(&self) -> u32 {
+        self.mode
+    }
+
+    pub fn is_symlink(&self) -> bool {
+        self.is_symlink
+    }
+
+    pub fn symlink_target(&self) -> Option<&str> {
+        self.symlink_target.as_deref()
+    }
+
+    pub fn is_untracked(&self) -> bool {
+        self.is_untracked
+    }
+
+    pub fn requires_approval(&self) -> bool {
+        self.requires_approval
+    }
+
+    pub fn last_change_sequence(&self) -> u64 {
+        self.last_change_sequence
+    }
 }
 
 /// Normalizes a project-relative path (converting Windows backslashes to forward slashes, stripping leading slashes).
@@ -103,116 +140,58 @@ pub struct BatchVfs {
 }
 
 impl BatchVfs {
-    /// Loads the virtual filesystem view directly from SQLite (baseline_entries + change_blobs).
-    pub fn load_from_db(conn: &Connection, batch_id: BatchId) -> Result<Self, VfsError> {
-        // Query batch header
-        let mut batch_stmt = conn.prepare(
-            "SELECT project_id, workspace_id, base_commit_hash, head_revision FROM batches WHERE batch_id = ?1",
-        )?;
-        let (proj_id_str, ws_id_str, base_commit_hash, head_rev): (
-            String,
-            String,
-            Option<String>,
-            u64,
-        ) = batch_stmt.query_row(rusqlite::params![batch_id.to_string()], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? as u64))
-        })?;
+    /// Loads the virtual filesystem view from the typed StateStoreReader.
+    pub fn load_from_reader(
+        reader: &state_store::StateStoreReader,
+        batch_id: BatchId,
+    ) -> Result<Self, VfsError> {
+        let snapshot = reader
+            .get_batch_vfs_snapshot(batch_id)?
+            .ok_or_else(|| VfsError::InvalidPath(format!("Batch not found: {batch_id}")))?;
+        Self::from_snapshot(snapshot)
+    }
 
-        let project_id = ProjectId::from_uuid(
-            uuid::Uuid::parse_str(&proj_id_str)
-                .map_err(|e| VfsError::InvalidPath(e.to_string()))?,
-        );
-        let workspace_id = WorkspaceId::from_uuid(
-            uuid::Uuid::parse_str(&ws_id_str).map_err(|e| VfsError::InvalidPath(e.to_string()))?,
-        );
-
+    /// Pure in-memory constructor building BatchVfs from a typed snapshot.
+    pub fn from_snapshot(snapshot: state_store::BatchVfsSnapshot) -> Result<Self, VfsError> {
         let mut files: HashMap<PathBuf, FileVfsEntry> = HashMap::new();
 
         // 1. Overlay baseline entries
-        let mut base_stmt = conn.prepare(
-            "SELECT relative_path, blob_digest, size_bytes, is_untracked, requires_approval
-             FROM baseline_entries WHERE batch_id = ?1 ORDER BY relative_path ASC",
-        )?;
-        let base_rows = base_stmt.query_map(rusqlite::params![batch_id.to_string()], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)? as u64,
-                r.get::<_, i64>(3)? != 0,
-                r.get::<_, i64>(4)? != 0,
-            ))
-        })?;
-
-        for row in base_rows {
-            let (rel_str, digest_str, size_bytes, is_untracked, requires_approval) = row?;
-            let rel_path = PathBuf::from(&rel_str);
+        for entry in snapshot.baseline_entries {
+            let rel_path = PathBuf::from(&entry.relative_path);
             files.insert(
                 rel_path.clone(),
                 FileVfsEntry {
                     relative_path: rel_path,
-                    blob_digest: BlobDigest::new(&digest_str),
-                    size_bytes,
+                    blob_digest: BlobDigest::new(&entry.blob_digest),
+                    size_bytes: entry.size_bytes,
                     mode: 0o644,
                     is_symlink: false,
                     symlink_target: None,
-                    is_untracked,
-                    requires_approval,
+                    is_untracked: entry.is_untracked,
+                    requires_approval: entry.requires_approval,
                     last_change_sequence: 0,
                 },
             );
         }
 
         // 2. Replay committed ChangeBlobs in sequence order
-        let mut change_stmt = conn.prepare(
-            "SELECT sequence, change_type, original_path, resolved_path, project_relative_path,
-                    before_blob, after_blob, patch_blob, before_metadata_json, after_metadata_json
-             FROM change_blobs WHERE batch_id = ?1 ORDER BY sequence ASC",
-        )?;
-
-        let change_rows = change_stmt.query_map(rusqlite::params![batch_id.to_string()], |r| {
-            Ok((
-                r.get::<_, i64>(0)? as u64,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, Option<String>>(5)?,
-                r.get::<_, Option<String>>(6)?,
-                r.get::<_, Option<String>>(7)?,
-                r.get::<_, Option<String>>(8)?,
-                r.get::<_, Option<String>>(9)?,
-            ))
-        })?;
-
         let mut current_seq = 0;
-        for row in change_rows {
-            let (
-                seq,
-                change_type_str,
-                orig_str,
-                _resolved_str,
-                proj_rel_str,
-                _before_blob,
-                after_blob,
-                _patch_blob,
-                _before_meta,
-                after_meta,
-            ) = row?;
+        for row in snapshot.change_blobs {
+            current_seq = row.sequence;
+            let orig_path = PathBuf::from(&row.original_path);
+            let target_path = PathBuf::from(&row.project_relative_path);
 
-            current_seq = seq;
-            let orig_path = PathBuf::from(&orig_str);
-            let target_path = PathBuf::from(&proj_rel_str);
-
-            let meta: Option<FileMetadata> = after_meta
+            let meta: Option<FileMetadata> = row
+                .after_metadata_json
                 .as_deref()
                 .and_then(|m| serde_json::from_str(m).ok());
             let mode = meta.as_ref().map(|m| m.mode).unwrap_or(0o644);
             let is_symlink = meta.as_ref().map(|m| m.is_symlink).unwrap_or(false);
             let symlink_target = meta.as_ref().and_then(|m| m.symlink_target.clone());
 
-            match change_type_str.as_str() {
+            match row.change_type.as_str() {
                 "Create" | "Replace" | "ApplyPatch" => {
-                    let digest = BlobDigest::new(&after_blob.unwrap_or_default());
+                    let digest = BlobDigest::new(&row.after_blob.unwrap_or_default());
                     let size = meta.as_ref().map(|m| m.size_bytes).unwrap_or(0);
                     files.insert(
                         target_path.clone(),
@@ -225,7 +204,7 @@ impl BatchVfs {
                             symlink_target,
                             is_untracked: false,
                             requires_approval: false,
-                            last_change_sequence: seq,
+                            last_change_sequence: row.sequence,
                         },
                     );
                 }
@@ -233,9 +212,8 @@ impl BatchVfs {
                     files.retain(|k, _| k != &orig_path && k != &target_path);
                 }
                 "Rename" => {
-                    // Remove from original path (handling case-only renames)
                     files.retain(|k, _| k != &orig_path);
-                    let digest = BlobDigest::new(&after_blob.unwrap_or_default());
+                    let digest = BlobDigest::new(&row.after_blob.unwrap_or_default());
                     let size = meta.as_ref().map(|m| m.size_bytes).unwrap_or(0);
                     files.insert(
                         target_path.clone(),
@@ -248,21 +226,21 @@ impl BatchVfs {
                             symlink_target,
                             is_untracked: false,
                             requires_approval: false,
-                            last_change_sequence: seq,
+                            last_change_sequence: row.sequence,
                         },
                     );
                 }
                 "ChangeMode" => {
                     if let Some(entry) = files.get_mut(&orig_path) {
                         entry.mode = mode;
-                        entry.last_change_sequence = seq;
+                        entry.last_change_sequence = row.sequence;
                     }
                 }
                 "ChangeSymlink" => {
                     if let Some(entry) = files.get_mut(&orig_path) {
                         entry.is_symlink = true;
                         entry.symlink_target = symlink_target;
-                        entry.last_change_sequence = seq;
+                        entry.last_change_sequence = row.sequence;
                     }
                 }
                 _ => {}
@@ -270,12 +248,12 @@ impl BatchVfs {
         }
 
         Ok(Self {
-            project_id,
-            workspace_id,
-            batch_id,
-            base_commit_hash,
+            project_id: snapshot.project_id,
+            workspace_id: snapshot.workspace_id,
+            batch_id: snapshot.batch_id,
+            base_commit_hash: snapshot.base_commit_hash,
             files,
-            current_head_sequence: head_rev.max(current_seq),
+            current_head_sequence: snapshot.head_revision.max(current_seq),
         })
     }
 

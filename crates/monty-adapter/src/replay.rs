@@ -58,23 +58,6 @@ pub struct StoredHostCall {
 pub struct HostCallJournal;
 
 impl HostCallJournal {
-    pub fn init(conn: &Connection) -> Result<(), ReplayError> {
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS monty_host_calls (
-                host_call_id TEXT PRIMARY KEY,
-                operation_id TEXT NOT NULL,
-                code_digest TEXT NOT NULL,
-                suspension_sequence INTEGER NOT NULL,
-                call_digest TEXT NOT NULL,
-                request_json TEXT NOT NULL,
-                result_json TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                CONSTRAINT uq_op_seq UNIQUE (operation_id, suspension_sequence)
-            );
-            CREATE INDEX IF NOT EXISTS idx_host_calls_op ON monty_host_calls(operation_id);",
-        )?;
-        Ok(())
-    }
 
     /// Checks if a prior host call result exists at `suspension_sequence`.
     pub fn check_or_replay(

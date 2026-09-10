@@ -80,7 +80,8 @@ fn test_publish_clean_flow_and_conflict_detection() {
     let (_tmp, ws_root, scratch_dir, state_writer, blob_store, enc_key, proj_id, _ws_id, batch_id) =
         setup_publish_fixture();
 
-    let db_conn = Connection::open_in_memory().unwrap();
+    let mut db_conn = Connection::open_in_memory().unwrap();
+    state_store::apply_migrations(&mut db_conn).unwrap();
 
     // 1. Setup live workspace with original file
     let live_file = ws_root.join("config.toml");
@@ -188,7 +189,8 @@ fn test_publish_fault_injection_and_recovery_ae4() {
             _ws_id,
             batch_id,
         ) = setup_publish_fixture();
-        let db_conn = Connection::open_in_memory().unwrap();
+        let mut db_conn = Connection::open_in_memory().unwrap();
+        state_store::apply_migrations(&mut db_conn).unwrap();
 
         let live_file = ws_root.join("data.txt");
         fs::write(&live_file, b"original data\n").unwrap();
@@ -236,7 +238,6 @@ fn test_publish_fault_injection_and_recovery_ae4() {
         );
 
         // Subprocess simulation: simulate journal state right before COMMIT_DECIDED
-        publisher::PublishJournal::init(&db_conn).unwrap();
         publisher::PublishJournal::record_barrier(&db_conn, batch_id, "START_PUBLISH").unwrap();
 
         let backup_file = scratch_dir.join("data.txt.bak");
@@ -284,12 +285,10 @@ fn test_publish_fault_injection_and_recovery_ae4() {
             _ws_id,
             batch_id,
         ) = setup_publish_fixture();
-        let db_conn = Connection::open_in_memory().unwrap();
-
+        let mut db_conn = Connection::open_in_memory().unwrap();
+        state_store::apply_migrations(&mut db_conn).unwrap();
         let live_file = ws_root.join("data2.txt");
         fs::write(&live_file, b"new data after commit\n").unwrap();
-
-        publisher::PublishJournal::init(&db_conn).unwrap();
         publisher::PublishJournal::record_barrier(&db_conn, batch_id, "COMMIT_DECIDED").unwrap();
 
         let backup_file = scratch_dir.join("data2.txt.bak");

@@ -6,6 +6,7 @@ pub mod control_dispatcher;
 pub mod control_listener;
 pub mod control_protocol;
 pub mod framing;
+pub mod client;
 
 #[cfg(windows)]
 pub mod endpoint_windows;
@@ -22,3 +23,4 @@ pub use framing::*;
 pub use control_dispatcher::*;
 pub use control_listener::*;
 pub use control_protocol::*;
+pub use client::*;

@@ -65,8 +65,7 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
         )
         .unwrap();
 
-    let reader = state_writer.open_reader().unwrap();
-    let mut vfs = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let mut vfs = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
     assert_eq!(vfs.current_head_sequence(), 0);
 
     let committer =
@@ -101,35 +100,18 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
 
     assert_eq!(vfs.current_head_sequence(), 1);
 
-    // Verify in SQLite that batches.head_revision is durably 1
-    let mut stmt = reader
-        .prepare("SELECT head_revision FROM batches WHERE batch_id = ?1")
-        .unwrap();
-    let head_in_db: u64 = stmt
-        .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
-        .unwrap();
-    assert_eq!(head_in_db, 1);
+    // Verify in SQLite that batches.head_revision is durably 1 via typed reader
+    let batch_rec = state_writer.reader().get_batch(batch_id).unwrap().unwrap();
+    assert_eq!(batch_rec.head_revision, 1);
 
     // Verify in SQLite that change_blobs record binds parent_revision=0 and attempt_id=att1
-    let mut cb_stmt = reader
-        .prepare("SELECT parent_revision, attempt_id, before_blob, after_blob FROM change_blobs WHERE batch_id = ?1 AND sequence = 1")
-        .unwrap();
-    let (parent_rev_db, attempt_db, before_blob_db, after_blob_db): (
-        u64,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    ) = cb_stmt
-        .query_row(rusqlite::params![batch_id.to_string()], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })
-        .unwrap();
-    assert_eq!(parent_rev_db, 0);
-    assert_eq!(attempt_db, Some(att1.to_string()));
-    assert_eq!(before_blob_db, Some(d1.as_str().to_string()));
-    assert!(after_blob_db.is_some());
-    assert_ne!(after_blob_db, before_blob_db);
-
+    let snap = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
+    assert_eq!(snap.change_blobs[0].sequence, 1);
+    assert_eq!(snap.change_blobs[0].parent_revision, 0);
+    assert_eq!(snap.change_blobs[0].attempt_id, Some(att1.to_string()));
+    assert_eq!(snap.change_blobs[0].before_blob.as_deref(), Some(d1.as_str()));
+    assert!(snap.change_blobs[0].after_blob.is_some());
+    assert_ne!(snap.change_blobs[0].after_blob, snap.change_blobs[0].before_blob);
     // Second commit: advances head from revision 1 -> 2
     let op2 = OperationId::new_v7();
     let att2 = domain::AttemptId::new_v7();
@@ -148,7 +130,7 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
     let updated_token = VersionToken::from_digest(
         &vfs.get_file(std::path::Path::new("file1.txt"))
             .unwrap()
-            .blob_digest,
+            .blob_digest(),
     );
 
     let item2 = WriteFileItem::new(
@@ -165,22 +147,14 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
 
     assert_eq!(vfs.current_head_sequence(), 2);
 
-    let head_in_db2: u64 = stmt
-        .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
-        .unwrap();
-    assert_eq!(head_in_db2, 2);
+    let batch_rec2 = state_writer.reader().get_batch(batch_id).unwrap().unwrap();
+    assert_eq!(batch_rec2.head_revision, 2);
 
     // Verify parent_revision on sequence 2 is 1
-    let mut cb_stmt2 = reader
-        .prepare("SELECT parent_revision, attempt_id FROM change_blobs WHERE batch_id = ?1 AND sequence = 2")
-        .unwrap();
-    let (parent_rev_db2, attempt_db2): (u64, Option<String>) = cb_stmt2
-        .query_row(rusqlite::params![batch_id.to_string()], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .unwrap();
-    assert_eq!(parent_rev_db2, 1);
-    assert_eq!(attempt_db2, Some(att2.to_string()));
+    let snap2 = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
+    assert_eq!(snap2.change_blobs[1].sequence, 2);
+    assert_eq!(snap2.change_blobs[1].parent_revision, 1);
+    assert_eq!(snap2.change_blobs[1].attempt_id, Some(att2.to_string()));
 
     // Test Stale CAS failure directly via CrossStoreCoordinator
     let op3 = OperationId::new_v7();
@@ -239,8 +213,6 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
     );
 
     // Head revision in SQLite MUST still be 2
-    let head_in_db3: u64 = stmt
-        .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
-        .unwrap();
-    assert_eq!(head_in_db3, 2);
+    let batch_rec3 = state_writer.reader().get_batch(batch_id).unwrap().unwrap();
+    assert_eq!(batch_rec3.head_revision, 2);
 }

@@ -62,21 +62,8 @@ impl BackupExporter {
         let sqlite_snapshot_sha256 = compute_file_sha256(&sqlite_target_file)?;
 
         // 3. Query audit checkpoint state
-        let (audit_checkpoint_seq, audit_checkpoint_hash) = {
-            let reader = coordinator.state_writer().open_reader()?;
-            let mut stmt = reader.prepare(
-                "SELECT sequence, hash FROM audit_events ORDER BY sequence DESC LIMIT 1",
-            )?;
-            let mut rows = stmt.query([])?;
-            if let Some(r) = rows.next()? {
-                (r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?)
-            } else {
-                (
-                    0,
-                    "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
-                )
-            }
-        };
+        let (audit_checkpoint_seq, audit_checkpoint_hash) =
+            coordinator.state_reader().get_latest_audit_checkpoint()?;
 
         // 4. Collect referenced blobs recursively (supporting project subdirectories)
         let mut file_entries = Vec::new();

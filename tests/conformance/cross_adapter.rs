@@ -1,7 +1,6 @@
 use domain::{BatchId, OperationId, OperationState, ProjectId, WorkspaceId};
 use mcp_adapter::client::AgentClient;
 use mcp_adapter::server::McpStdioServer;
-use state_store::CausalTraceProjector;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
@@ -103,8 +102,7 @@ fn test_cross_adapter_parity_mcp_cli_sdk() {
     assert_eq!(sdk_op.state, OperationState::Received);
 
     // 3. Query causal projection trace for the batch
-    let db_reader = state_writer.open_reader().unwrap();
-    let trace = CausalTraceProjector::query_batch_trace(&db_reader, batch_id).unwrap();
+    let trace = state_writer.reader().query_batch_trace(batch_id).unwrap();
     assert_eq!(trace.batch_id, batch_id);
     assert_eq!(trace.project_id, project_id);
     assert_eq!(trace.operations.len(), 1);

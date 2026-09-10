@@ -1,4 +1,4 @@
-use cli::ControlClient;
+use daemon::ipc::ControlClient;
 use control_ui::ControlUiServer;
 use daemon::DaemonCoordinator;
 use domain::{BatchId, ProjectId, WorkspaceId};
@@ -60,7 +60,7 @@ fn test_real_time_event_updates_within_500ms_acceptance() {
 
     // Start ControlUiServer
     let mut ui_server =
-        ControlUiServer::new(control_client, coordinator.clone(), "session-tok-realtime").unwrap();
+        ControlUiServer::new(control_client, "session-tok-realtime").unwrap();
     ui_server.start().unwrap();
     let ui_port = ui_server.port();
 

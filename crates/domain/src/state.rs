@@ -1,6 +1,16 @@
 use serde::{Deserialize, Serialize};
+use std::str::FromStr;
 use thiserror::Error;
 
+/// Error returned when parsing an unrecognized operation state string.
+#[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
+#[error("unknown operation state: {0}")]
+pub struct UnknownOperationStateError(pub String);
+
+/// Error returned when parsing an unrecognized batch state string.
+#[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
+#[error("unknown batch state: {0}")]
+pub struct UnknownBatchStateError(pub String);
 /// Error returned when an illegal state transition is attempted.
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
 #[error("illegal state transition from {from} to {to}: {reason}")]
@@ -49,6 +59,11 @@ impl OperationState {
         }
     }
 
+    /// Parses a database string representation into an `OperationState`.
+    pub fn from_db_str(s: &str) -> Result<Self, UnknownOperationStateError> {
+        s.parse()
+    }
+
     /// Returns true if this state is terminal (no further transitions permitted).
     pub fn is_terminal(&self) -> bool {
         matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
@@ -93,6 +108,29 @@ impl OperationState {
     }
 }
 
+impl FromStr for OperationState {
+    type Err = UnknownOperationStateError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "RECEIVED" => Ok(Self::Received),
+            "VALIDATED" => Ok(Self::Validated),
+            "WAITING_APPROVAL" => Ok(Self::WaitingApproval),
+            "QUEUED" => Ok(Self::Queued),
+            "CLAIMED" => Ok(Self::Claimed),
+            "RUNNING" => Ok(Self::Running),
+            "VERIFYING" => Ok(Self::Verifying),
+            "SUCCEEDED" => Ok(Self::Succeeded),
+            "FAILED" => Ok(Self::Failed),
+            "CANCEL_REQUESTED" => Ok(Self::CancelRequested),
+            "CANCELLED" => Ok(Self::Cancelled),
+            "UNKNOWN" => Ok(Self::Unknown),
+            "RECOVERY_REQUIRED" => Ok(Self::RecoveryRequired),
+            other => Err(UnknownOperationStateError(other.to_string())),
+        }
+    }
+}
+
 /// Batch lifecycle state machine according to Spec §10.1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -126,6 +164,11 @@ impl BatchState {
             Self::Conflicted => "CONFLICTED",
             Self::RecoveryRequired => "RECOVERY_REQUIRED",
         }
+    }
+
+    /// Parses a database string representation into a `BatchState`.
+    pub fn from_db_str(s: &str) -> Result<Self, UnknownBatchStateError> {
+        s.parse()
     }
 
     /// Returns true if this batch state is terminal.
@@ -166,6 +209,27 @@ impl BatchState {
                 to: format!("{target:?}"),
                 reason: "batch transition not permitted by lifecycle model".to_string(),
             })
+        }
+    }
+}
+
+impl FromStr for BatchState {
+    type Err = UnknownBatchStateError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "OPEN" => Ok(Self::Open),
+            "PREPARING" => Ok(Self::Preparing),
+            "SEALED" => Ok(Self::Sealed),
+            "VALIDATING" => Ok(Self::Validating),
+            "WAITING_APPROVAL" => Ok(Self::WaitingApproval),
+            "PUBLISHING" => Ok(Self::Publishing),
+            "PUBLISHED" => Ok(Self::Published),
+            "ABORTING_QUOTA" => Ok(Self::AbortingQuota),
+            "ABORTED_QUOTA" => Ok(Self::AbortedQuota),
+            "CONFLICTED" => Ok(Self::Conflicted),
+            "RECOVERY_REQUIRED" => Ok(Self::RecoveryRequired),
+            other => Err(UnknownBatchStateError(other.to_string())),
         }
     }
 }

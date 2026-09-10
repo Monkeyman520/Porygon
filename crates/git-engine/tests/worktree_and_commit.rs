@@ -40,8 +40,8 @@ fn test_detached_locked_worktree_and_recovery() {
     let (tmp, runner, head_commit) = setup_test_repo();
     let repo_dir = tmp.path();
 
-    let db_conn = Connection::open_in_memory().unwrap();
-    WorktreeJournal::init(&db_conn).unwrap();
+    let mut db_conn = Connection::open_in_memory().unwrap();
+    state_store::apply_migrations(&mut db_conn).unwrap();
 
     let wt_manager = WorktreeManager::new(repo_dir);
 

@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Grimoire Improve — Structural Quality Audit</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 960px; margin: auto; padding: 2.5rem 2rem; color: #1a1a1a; line-height: 1.6; }
+    h1 { font-size: 2rem; border-bottom: 2px solid #eaeaea; padding-bottom: 0.75rem; margin-bottom: 0.5rem; }
+    h2 { font-size: 1.35rem; margin-top: 1.5rem; color: #111; }
+    h3 { font-size: 1.05rem; margin-top: 1.25rem; color: #333; }
+    h4 { font-size: 0.95rem; margin: 0.5rem 0; color: #555; text-transform: uppercase; letter-spacing: 0.05em; }
+    .meta { color: #555; font-size: 0.95rem; margin-bottom: 2rem; background: #f8f9fa; padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid #e9ecef; }
+    .meta strong { color: #000; }
+    .finding { border: 1px solid #e1e4e8; border-radius: 8px; padding: 1.75rem; margin: 2rem 0; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+    .finding-header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #f0f0f0; padding-bottom: 0.75rem; margin-bottom: 1rem; }
+    .priority-tag { background: #0969da; color: #fff; padding: 0.25rem 0.6rem; border-radius: 12px; font-size: 0.8rem; font-weight: 600; }
+    .field-label { font-weight: 600; color: #444; }
+    pre { overflow-x: auto; background: #f6f8fa; padding: 1rem; border-radius: 6px; border: 1px solid #e1e4e8; font-size: 0.85rem; font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+    .diagrams { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5rem 0; }
+    .diagram-pane { background: #fafbfc; border: 1px solid #e1e4e8; border-radius: 6px; padding: 1rem; }
+    .deferred { margin-top: 3rem; padding: 1.5rem; background: #fbfbfb; border: 1px solid #e1e4e8; border-radius: 8px; }
+    .deferred-item { margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid #eee; }
+    .deferred-item:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+  </style>
+</head>
+<body>
+  <h1>Grimoire Improve — Structural Quality Audit</h1>
+  <p class="meta">
+    <strong>Scope:</strong> Workspace repository audit (20 crates, ~15,000 LOC, 126 verified passing integration and unit tests).<br>
+    <strong>Findings Overview:</strong> 8 code-remediated (5 emphasized, 3 lightweight), 1 evaluated/retained. Total discovered: 9.
+  </p>
+
+  <!-- Finding 1 -->
+  <section class="finding">
+    <div class="finding-header">
+      <h2>1. Responsibility Concentration & Leaked Actor Internals in State Store</h2>
+      <span class="priority-tag" style="background: #1a7f37;">Priority 1 &bull; RESOLVED</span>
+    </div>
+    <p><span class="field-label">Location:</span> <code>crates/state-store/src/actor.rs:49-140, 141-657, 659-1270</code>, <code>crates/state-store/src/lib.rs:12</code></p>
+    <p><span class="field-label">Confidence:</span> 95% (Verified via symbol references and module re-exports)</p>
+
+    <h3>Evidence and impact (Remediated)</h3>
+    <p>
+      <em>Prior to remediation:</em> <code>crates/state-store/src/actor.rs</code> (1,270 LOC) concentrated four distinct architectural roles in a single file:
+    </p>
+    <ol>
+      <li><strong>Actor Protocol Definition:</strong> The 16-variant <code>DbCommand</code> enum (lines 49-140) defines the internal message-passing protocol including <code>std::sync::mpsc::Sender</code> reply channels.</li>
+      <li><strong>Public API Surface Exposure:</strong> <code>crates/state-store/src/lib.rs</code> executes <code>pub use actor::*;</code>, which exposes the internal <code>DbCommand</code> enum and its channel definitions on the public crate API surface, expanding the public interface beyond what external callers need to interact with.</li>
+      <li><strong>Writer Client & Mixed Reader:</strong> <code>StateStoreWriter</code> (lines 141-657) manages background worker thread lifecycle and channel dispatch, but also defines ad-hoc read query methods (<code>get_operation</code>, <code>get_batch</code>, <code>get_database_epoch</code>) that open short-lived read connections on every call and manually parse raw rows.</li>
+      <li><strong>Monolithic Writer Loop:</strong> <code>run_writer_loop</code> (lines 659-1270) spans 611 lines in a single match block containing inline SQL execution, transaction management, and hashing logic across all domain entities.</li>
+    </ol>
+
+    <pre><code>// Prior to remediation in crates/state-store:
+// 1. crates/state-store/src/lib.rs:12 re-exported actor internals:
+pub mod actor;
+pub use actor::*; // Exposed DbCommand to all downstream consumers
+
+// 2. crates/state-store/src/actor.rs:454 mixed ad-hoc read queries onto writer handle:
+pub fn get_operation(&self, operation_id: OperationId) -> Result&lt;Option&lt;OperationRecord&gt;, StateStoreError&gt; {
+    let conn = self.open_reader()?;
+    // ... manual statement preparation and row mapping ...
+}</code></pre>
+
+    <div class="diagrams">
+      <div class="diagram-pane">
+        <h4>Before: Concentrated Actor & Exposed Protocol</h4>
+        <div class="mermaid">
+graph TD
+    CLI[Consumers] -->|calls methods| SSW[StateStoreWriter]
+    CLI -.->|exposed| CMD[DbCommand Enum]
+    SSW -->|sends| CMD
+    CMD -->|processed by| LOOP[run_writer_loop: 611 LOC]
+    LOOP -->|inline SQL for all tables| DB[(SQLite DB)]
+        </div>
+      </div>
+      <div class="diagram-pane">
+        <h4>After: Cohesive Repositories & Encapsulated Actor</h4>
+        <div class="mermaid">
+graph TD
+    CLI[Consumers] -->|write ops| SSW[StateStoreWriter]
+    CLI -->|read queries| SSR[StateStoreReader]
+    SSW -->|private commands| ACTOR[Writer Thread]
+    ACTOR -->|delegates to| REPO[Domain Handlers]
+    REPO -->|exclusive writes| DB[(SQLite DB)]
+    SSR -->|read queries| DB
+        </div>
+      </div>
+    </div>
+
+    <h3>Resolution</h3>
+    <p>
+      Extracted <code>StateStoreReader</code> query repository with typed queries, made <code>open_connection</code> private, restricted <code>DbCommand</code> to <code>pub(crate)</code>, made <code>actor</code> and <code>handlers</code> private modules in <code>lib.rs</code>, and decomposed <code>run_writer_loop</code> into focused domain handler functions.
+    </p>
+
+    <h3>Expected benefit</h3>
+    <p>
+      Provides a clean, intention-revealing public API for <code>state-store</code>, encapsulates internal actor framing, and separates write synchronization from read query projection.
+    </p>
+  </section>
+
+  <!-- Finding 2 -->
+  <section class="finding">
+    <div class="finding-header">
+      <h2>2. Monolithic Multi-Responsibility Procedure in PublishEngine::publish_batch</h2>
+      <span class="priority-tag" style="background: #1a7f37;">Priority 2 &bull; RESOLVED</span>
+    </div>
+    <p><span class="field-label">Location:</span> <code>crates/publisher/src/engine.rs:78-215</code></p>
+    <p><span class="field-label">Confidence:</span> 95% (Verified via code flow and responsibility boundaries)</p>
+
+    <h3>Evidence and impact (Remediated)</h3>
+    <p>
+      <em>Prior to remediation:</em> <code>PublishEngine::publish_batch</code> spanned 138 lines and orchestrated the entire transaction publishing pipeline in a single procedural method. It directly interleaved eight separate responsibilities:
+    </p>
+    <ol>
+      <li><strong>Approval Verification:</strong> Computed artifact digest and called <code>approval.validate(...)</code>.</li>
+      <li><strong>Pre-Publish Conflict Hashing:</strong> Walked live workspace paths, computed SHA-256 hashes of live files, and marked batches conflicted if drift occurred.</li>
+      <li><strong>Legacy Journal Initiation:</strong> Called unversioned <code>PublishJournal::init</code> and logged <code>START_PUBLISH</code> barrier.</li>
+      <li><strong>Staging & Decryption:</strong> Generated backup and temporary paths, decrypted replacement blobs, wrote scratch files, and recorded journal rows.</li>
+      <li><strong>Filesystem Replacement:</strong> Executed atomic file replacement or deletion with preimage backups.</li>
+      <li><strong>Fault Injection Points:</strong> Injected process exits before and after the commit barrier.</li>
+      <li><strong>Normative Commit Barrier:</strong> Recorded the irrevocable <code>COMMIT_DECIDED</code> barrier.</li>
+      <li><strong>State Finalization & Cleanup:</strong> Transitioned batch state to <code>Published</code> and deleted scratch files.</li>
+    </ol>
+
+    <pre><code>// crates/publisher/src/engine.rs:78
+pub fn publish_batch(
+    &self,
+    db_conn: &Connection,
+    artifact: &CanonicalReviewArtifact,
+    approval: &HumanApprovalRecord,
+    baseline_hashes: &[(PathBuf, String)],
+) -> Result&lt;(), PublishError&gt; {
+    // 138 lines performing approval checks, conflict detection, blob decryption,
+    // disk writes, atomic file replacements, journal barriers, and cleanup...
+}</code></pre>
+
+    <div class="diagrams">
+      <div class="diagram-pane">
+        <h4>Before: Single 138-Line Method</h4>
+        <div class="mermaid">
+graph TD
+    PB[publish_batch] -->|1. check| APPR[Approval]
+    PB -->|2. hash| CONF[Conflict Check]
+    PB -->|3. decrypt| BLOB[Blob Staging]
+    PB -->|4. swap| FS[Atomic Replace]
+    PB -->|5. barrier| JRNL[COMMIT_DECIDED]
+    PB -->|6. cleanup| CLN[Scratch Cleanup]
+        </div>
+      </div>
+      <div class="diagram-pane">
+        <h4>After: Named Pipeline Stages</h4>
+        <div class="mermaid">
+graph TD
+    PE[PublishEngine] --> CHK[ConflictChecker]
+    PE --> STG[StagingPlanner]
+    PE --> SWP[FilesystemReplacer]
+    PE --> BAR[JournalBarrierLogger]
+        </div>
+      </div>
+    </div>
+
+    <h3>Resolution</h3>
+    <p>
+      Refactored <code>publish_batch</code> into five focused private stage methods (<code>validate_approval</code>, <code>detect_pre_publish_conflicts</code>, <code>stage_replacement_files</code>, <code>apply_file_replacements</code>, <code>cleanup_staging_files</code>) and introduced the <code>StagedPublishItem</code> pipeline data structure, while preserving the exact transaction sequence and <code>COMMIT_DECIDED</code> recovery barrier.
+    </p>
+
+    <h3>Expected benefit</h3>
+    <p>
+      Significantly improves readability and unit testability of individual recovery and conflict edge cases without altering the observable publishing semantics or barrier contracts.
+    </p>
+  </section>
+
+  <!-- Finding 3 -->
+  <section class="finding">
+    <div class="finding-header">
+      <h2>3. Architectural Boundary Leak in Control UI (Direct DB & Projector Access)</h2>
+      <span class="priority-tag" style="background: #1a7f37;">Priority 3 &bull; RESOLVED</span>
+    </div>
+    <p><span class="field-label">Location:</span> <code>crates/control-ui/src/app.rs:251-265</code> and <code>crates/control-ui/src/app.rs:18-31, 151-418</code></p>
+    <p><span class="field-label">Confidence:</span> 90% (Verified via endpoint implementation and struct references)</p>
+
+    <h3>Evidence and impact (Remediated)</h3>
+    <p>
+      <em>Prior to remediation:</em> <code>ControlUiServer</code> was documented as bridging user actions exclusively through the <code>ControlClient</code> via the Trusted Control IPC endpoint (Spec §18, §21.2). For approvals (<code>/api/approvals/submit</code>), it adhered to this design by invoking <code>control_client.submit_control_approval(...)</code>.
+    </p>
+    <p>
+      However, the trace viewer endpoint (<code>/api/trace/:id</code>, lines 251-265) diverges from this documented interface contract. Instead of querying trace data through <code>ControlClient</code>, it reaches directly into <code>coordinator.state_writer().open_reader()</code> to obtain a raw SQLite connection and invokes <code>state_store::CausalTraceProjector::query_batch_trace(&reader, batch_id)</code>. While <code>ControlUiServer</code> may intentionally be run embedded alongside the coordinator on loopback, mixing direct database projection queries with IPC-bridged approval mutations creates an inconsistent architectural boundary.
+    </p>
+    <p>
+      Additionally, <code>crates/control-ui/src/app.rs</code> (448 LOC) acts as a monolithic controller combining TCP server lifecycle, raw HTTP/1.1 wire parsing, security headers/CSRF checks, SSE subscriber fan-out, artifact state management, and approval routing.
+    </p>
+
+    <pre><code>// Prior to remediation in crates/control-ui/src/app.rs:
+// Direct in-process SQLite reader access instead of ControlClient IPC:
+if method == "GET" && path.starts_with("/api/trace/") {
+    if let Ok(reader) = coordinator.state_writer().open_reader() {
+        if let Ok(trace) = state_store::CausalTraceProjector::query_batch_trace(&reader, batch_id) { ... }
+    }
+}</code></pre>
+
+    <div class="diagrams">
+      <div class="diagram-pane">
+        <h4>Before: Mixed In-Process & IPC Boundary</h4>
+        <div class="mermaid">
+graph LR
+    CUI[ControlUiServer] -->|IPC: submit approval| CTL[Control IPC Endpoint]
+    CUI -->|direct access: query trace| DB[(SQLite Connection)]
+        </div>
+      </div>
+      <div class="diagram-pane">
+        <h4>After: Uniform Control Client Boundary</h4>
+        <div class="mermaid">
+graph LR
+    CUI[ControlUiServer] -->|IPC: submit approval| CC[ControlClient]
+    CUI -->|IPC: query trace projection| CC
+    CC -->|Named Pipe / Unix Socket| DAEMON[Daemon Endpoint]
+        </div>
+      </div>
+    </div>
+
+    <h3>Resolution</h3>
+    <p>
+      Added <code>query_batch_trace</code> to the Control IPC endpoint with unconditional project ownership verification, relocated <code>ControlClient</code> to <code>daemon::ipc::client</code> (re-exported in <code>cli</code>), removed the <code>cli</code> dependency from <code>control-ui</code>, removed <code>DaemonCoordinator</code> from <code>ControlUiServer</code>, and decomposed <code>handle_http_connection</code> into dedicated route handlers.
+    </p>
+  </section>
+
+  <!-- Finding 4 -->
+  <section class="finding">
+    <div class="finding-header">
+      <h2>4. Fragmented Schema Management & Migration Ownership Split</h2>
+      <span class="priority-tag" style="background: #1a7f37;">Priority 4 &bull; RESOLVED</span>
+    </div>
+    <p><span class="field-label">Location:</span> <code>crates/git-engine/src/journal.rs:53-70</code>, <code>crates/monty-adapter/src/replay.rs:61-75</code>, <code>crates/publisher/src/journal.rs:58-83</code> vs <code>crates/state-store/src/migrations.rs:30-240</code></p>
+    <p><span class="field-label">Confidence:</span> 95% (Verified via DDL definitions across crates)</p>
+
+    <h3>Evidence and impact (Remediated)</h3>
+    <p>
+      <em>Prior to remediation:</em> Durable SQLite table definitions were fragmented between two incompatible mechanisms:
+    </p>
+    <ol>
+      <li><strong>Centralized Migrations:</strong> <code>crates/state-store/src/migrations.rs</code> manages migrations 1 through 7 with checksum validation and tracking in <code>_schema_migrations</code>.</li>
+      <li><strong>Out-of-Band DDL:</strong> Three independent domain engines maintain static <code>init(conn: &Connection)</code> routines that execute unversioned <code>CREATE TABLE IF NOT EXISTS</code> statements:
+        <ul>
+          <li><code>worktree_journal</code> in <code>git-engine/src/journal.rs:55</code></li>
+          <li><code>monty_host_calls</code> in <code>monty-adapter/src/replay.rs:63</code></li>
+          <li><code>publish_journal</code> and <code>publish_barriers</code> in <code>publisher/src/journal.rs:60, 75</code></li>
+        </ul>
+      </li>
+    </ol>
+    <p>
+      Because these journal tables are created out-of-band on whatever connection is passed to them, they operate outside the migration checksum tracking and versioning system. Schema evolution for journal tables cannot be managed through incremental migrations.
+    </p>
+
+    <pre><code>// Prior to remediation in crates/git-engine/src/journal.rs:54:
+// Durable table created ad-hoc outside _schema_migrations:
+pub fn init(conn: &Connection) -> Result&lt;(), JournalError&gt; {
+    conn.execute_batch("
+        CREATE TABLE IF NOT EXISTS worktree_journal (...);
+    ")?;
+    Ok(())
+}</code></pre>
+
+    <h3>Resolution</h3>
+    <p>
+      Centralized all runtime tables (<code>worktree_journal</code>, <code>monty_host_calls</code>, <code>publish_journal</code>, <code>publish_barriers</code>) into <code>state-store/src/migrations.rs</code> as versioned Migration 8, and completely removed all out-of-band DDL from domain engines.
+    </p>
+    <h3>Expected benefit</h3>
+    <p>
+      Unifies database schema management into a single source of truth, ensuring that checksum verification, schema rollbacks, and backup/restore procedures encompass all durable tables.
+    </p>
+  </section>
+
+  <!-- Finding 5 -->
+  <section class="finding">
+    <div class="finding-header">
+      <h2>5. Dead Speculative Abstractions in Domain Port Traits</h2>
+      <span class="priority-tag" style="background: #1a7f37;">Priority 5 &bull; RESOLVED</span>
+    </div>
+    <p><span class="field-label">Location:</span> <code>crates/domain/src/ports.rs:25-58</code></p>
+    <p><span class="field-label">Confidence:</span> 95% (Verified via source-code symbol searches, excluding planning docs)</p>
+
+    <h3>Evidence and impact (Remediated)</h3>
+    <p>
+      <em>Prior to remediation:</em> <code>crates/domain/src/ports.rs</code> defined two traits as part of an intended ports-and-adapters architecture:
+    </p>
+    <ul>
+      <li><code>pub trait ContentStorePort: Send + Sync</code> (lines 26-38)</li>
+      <li><code>pub trait StateStorePort: Send + Sync</code> (lines 41-58)</li>
+    </ul>
+    <p>
+      A source-code symbol search confirmed that neither trait had a single implementation or callsite anywhere in the codebase (excluding historical planning tickets). All consumers (<code>workspace-engine</code>, <code>publisher</code>, <code>daemon</code>, <code>monty-adapter</code>) bind directly to concrete types (<code>content_store::BlobStore</code> and <code>state_store::StateStoreWriter</code>).
+    </p>
+    <p>
+      Similarly, <code>KeyProvider</code> is implemented in <code>platform-fs/src/keyring.rs</code>, but is never consumed as a trait object or generic bound across the rest of the workspace (all engines accept concrete <code>encryption_key: Vec&lt;u8&gt;</code> parameters).
+    </p>
+
+    <pre><code>// Prior to remediation in crates/domain/src/ports.rs:
+// Zero implementations and zero consumers in the Rust source tree:
+// (abbreviated historical excerpt)
+pub trait ContentStorePort: Send + Sync { ... }
+pub trait StateStorePort: Send + Sync { ... }</code></pre>
+
+    <h3>Resolution</h3>
+    <p>
+      Removed <code>ContentStorePort</code> and <code>StateStorePort</code> from <code>domain/src/ports.rs</code>, eliminating dead speculative abstractions while preserving active key provider and domain error types.
+    </p>
+  </section>
+
+  <!-- Resolved Lightweight Findings -->
+  <section class="finding" style="background: #f8fcf9; border-color: #d0e7d7;">
+    <h2>Resolved Lightweight Findings (Findings 6, 7 &amp; 9)</h2>
+
+    <div class="deferred-item">
+      <h3>6. Redundant Policy Engines in Text Policy &bull; <span style="color: #1a7f37; font-weight: bold;">RESOLVED</span></h3>
+      <p>
+        <strong>Location:</strong> <code>crates/text-policy/src/validator.rs:33-37</code> and <code>resolver.rs:81-86</code><br>
+        <strong>Summary (Remediated):</strong> <em>Prior to remediation:</em> <code>PolicyValidator</code> and <code>TextPolicyEngine</code> held identical fields and duplicate resolvers, generating an unread <code>workspace_root</code> compiler warning. <em>Resolution:</em> Consolidated validation methods directly into <code>TextPolicyEngine</code>, made <code>PolicyValidator</code> wrap the engine without duplicate resolver loads, and eliminated the dead-code warning.
+      </p>
+    </div>
+
+    <div class="deferred-item">
+      <h3>7. Missing String Parsers for Domain Lifecycle Enums &bull; <span style="color: #1a7f37; font-weight: bold;">RESOLVED</span></h3>
+      <p>
+        <strong>Location:</strong> <code>crates/domain/src/state.rs:14-94, 97-171</code> and <code>crates/state-store/src/reader.rs</code>, <code>crates/state-store/src/handlers.rs</code><br>
+        <strong>Summary (Remediated):</strong> <em>Prior to remediation:</em> <code>OperationState</code> and <code>BatchState</code> provided <code>as_db_str()</code>, but omitted <code>FromStr</code> or <code>from_db_str()</code>, causing duplicated 13-arm match statements in <code>state-store</code>. <em>Resolution:</em> Implemented <code>std::str::FromStr</code> and <code>from_db_str</code> with structured error types in <code>domain::state</code>, and refactored state-store readers and handlers to use type-safe deserialization.
+      </p>
+    </div>
+
+    <div class="deferred-item">
+      <h3>9. Public Field Exposure on FileVfsEntry &bull; <span style="color: #1a7f37; font-weight: bold;">RESOLVED</span></h3>
+      <p>
+        <strong>Location:</strong> <code>crates/workspace-engine/src/vfs.rs:41-89</code><br>
+        <strong>Summary (Remediated):</strong> <em>Prior to remediation:</em> All 9 fields of <code>FileVfsEntry</code> were marked bare <code>pub</code>, allowing external callers to access internal fields without accessor guards. <em>Resolution:</em> Encapsulated all 9 fields as <code>pub(crate)</code> and provided public read-only getter methods (<code>relative_path</code>, <code>blob_digest</code>, <code>size_bytes</code>, <code>mode</code>, <code>is_symlink</code>, <code>symlink_target</code>, <code>is_untracked</code>, <code>requires_approval</code>, <code>last_change_sequence</code>), preserving crate-internal engine algorithms while guarding external invariants.
+      </p>
+    </div>
+  </section>
+
+  <!-- Evaluated Specification Findings -->
+  <section class="deferred">
+    <h2>Evaluated Specification Alignment (1)</h2>
+
+    <div class="deferred-item">
+      <h3>8. Dependency Hygiene in Control UI Manifest &bull; Evaluated (Retained)</h3>
+      <p>
+        <strong>Location:</strong> <code>crates/control-ui/Cargo.toml:14</code><br>
+        <strong>Summary:</strong> The unintended reverse dependency on <code>cli</code> was eliminated during ControlClient relocation. Review against ticket dependencies confirmed that <code>control-ui</code> consumes review artifacts (<code>CanonicalReviewArtifact</code>, <code>HumanApprovalRecord</code>) currently provided by <code>publisher</code>; retaining <code>publisher</code> as a dependency avoids fragmenting active artifact validation logic.
+      </p>
+    </div>
+  </section>
+</body>
+</html>

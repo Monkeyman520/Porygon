@@ -533,7 +533,6 @@ dependencies = [
 name = "control-ui"
 version = "0.1.0"
 dependencies = [
- "cli",
  "daemon",
  "domain",
  "hex",

@@ -174,7 +174,7 @@ fn test_cross_store_atomic_multi_file_mutation() {
     assert_eq!(committed_ids.len(), 1);
 
     // Verify all 3 participating blobs (before, after, patch) exist in SQLite and authenticate
-    let reader = state_writer.open_reader().unwrap();
+    let reader = rusqlite::Connection::open(db_tmp.path()).unwrap();
     let mut stmt = reader
         .prepare("SELECT count(*) FROM blobs WHERE project_id = ?1")
         .unwrap();

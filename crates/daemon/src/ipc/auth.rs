@@ -101,6 +101,7 @@ pub fn verify_method_permission(role: EndpointRole, method: &str) -> Result<(), 
         method,
         "register_project"
             | "approve_batch"
+            | "query_batch_trace"
             | "reveal_secret"
             | "reconcile_recovery"
             | "run_gc"

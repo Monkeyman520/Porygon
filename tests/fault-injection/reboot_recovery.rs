@@ -44,8 +44,8 @@ fn test_reboot_recovery_at_journal_boundaries_ae4_ae10() {
         .create_batch(batch_id, workspace_id, project_id, None)
         .unwrap();
 
-    let journal_conn = Connection::open(tmp.path().join("journal.db")).unwrap();
-    PublishJournal::init(&journal_conn).unwrap();
+    let mut journal_conn = Connection::open(tmp.path().join("journal.db")).unwrap();
+    state_store::apply_migrations(&mut journal_conn).unwrap();
 
     let recovery_coordinator = PublishRecoveryCoordinator::new(&ws_root, state_writer.clone());
 
@@ -119,6 +119,6 @@ fn test_reboot_recovery_at_journal_boundaries_ae4_ae10() {
         "backup must be cleaned up on roll forward"
     );
 
-    let b_rec2 = state_writer.get_batch(batch_id2).unwrap().unwrap();
+    let b_rec2 = state_writer.reader().get_batch(batch_id2).unwrap().unwrap();
     assert_eq!(b_rec2.state, BatchState::Published);
 }

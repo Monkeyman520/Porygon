@@ -96,6 +96,47 @@ impl ControlRpcDispatcher {
                     Err(e) => ControlRpcResponse::err(req_id, "STATE_STORE_ERROR", e.to_string()),
                 }
             }
+            "query_batch_trace" => {
+                let Some(batch_id) = req.batch_id else {
+                    return ControlRpcResponse::err(
+                        req_id,
+                        "INVALID_ARGUMENT",
+                        "batch_id is required",
+                    );
+                };
+
+                // 1. Look up batch record to verify existence and authentic project ownership
+                let batch_record = match self.coordinator.query_batch(batch_id) {
+                    Ok(Some(rec)) => rec,
+                    Ok(None) => return ControlRpcResponse::err(req_id, "NOT_FOUND", "Batch not found"),
+                    Err(e) => return ControlRpcResponse::err(req_id, "STATE_STORE_ERROR", e.to_string()),
+                };
+
+                // 2. Unconditionally enforce project ownership matching
+                if req.project_id != batch_record.project_id {
+                    return ControlRpcResponse::err(
+                        req_id,
+                        "PROJECT_MISMATCH",
+                        "Specified project_id does not own batch",
+                    );
+                }
+
+                // 3. Query causal projection trace for the verified batch
+                match self.coordinator.state_reader().query_batch_trace(batch_id) {
+                    Ok(trace) => match serde_json::to_value(&trace) {
+                        Ok(val) => ControlRpcResponse {
+                            id: req_id,
+                            success: true,
+                            operation_id: None,
+                            state: None,
+                            result: Some(val),
+                            error: None,
+                        },
+                        Err(e) => ControlRpcResponse::err(req_id, "SERIALIZATION_ERROR", e.to_string()),
+                    },
+                    Err(e) => ControlRpcResponse::err(req_id, "STATE_STORE_ERROR", e.to_string()),
+                }
+            }
             other => ControlRpcResponse::err(
                 req_id,
                 "UNKNOWN_METHOD",

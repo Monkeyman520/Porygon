@@ -55,32 +55,6 @@ pub struct FilePublishRecord {
 pub struct PublishJournal;
 
 impl PublishJournal {
-    pub fn init(conn: &Connection) -> Result<(), JournalError> {
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS publish_journal (
-                journal_id TEXT PRIMARY KEY,
-                batch_id TEXT NOT NULL,
-                relative_path TEXT NOT NULL,
-                change_type TEXT NOT NULL,
-                before_blob TEXT,
-                after_blob TEXT,
-                backup_path TEXT,
-                temporary_path TEXT,
-                step TEXT NOT NULL CHECK (step IN ('PREPARED', 'PREIMAGE_BACKED_UP', 'REPLACED', 'ROLLED_BACK', 'CLEANED_UP')),
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_publish_journal_batch ON publish_journal(batch_id);
-
-            CREATE TABLE IF NOT EXISTS publish_barriers (
-                batch_id TEXT PRIMARY KEY,
-                barrier TEXT NOT NULL CHECK (barrier IN ('START_PUBLISH', 'COMMIT_DECIDED', 'PUBLISHED', 'ROLLBACK_DECIDED', 'ROLLED_BACK', 'RECOVERY_REQUIRED')),
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );",
-        )?;
-        Ok(())
-    }
 
     pub fn record_barrier(
         conn: &Connection,

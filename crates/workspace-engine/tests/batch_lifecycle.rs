@@ -86,8 +86,7 @@ fn test_batch_lifecycle_and_conflict_derivation() {
         )
         .unwrap();
 
-    let reader = state_writer.open_reader().unwrap();
-    let mut vfs = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let mut vfs = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
     let committer =
         BatchHeadCommitter::new(blob_store.clone(), state_writer.clone(), enc_key.clone());
 
@@ -125,14 +124,9 @@ fn test_batch_lifecycle_and_conflict_derivation() {
         .update_batch_state(batch_id, BatchState::Sealed)
         .unwrap();
 
-    // Verify DB reflects Sealed
-    let mut stmt = reader
-        .prepare("SELECT state FROM batches WHERE batch_id = ?1")
-        .unwrap();
-    let state_str: String = stmt
-        .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
-        .unwrap();
-    assert_eq!(state_str, "SEALED");
+    // Verify DB reflects Sealed via typed reader
+    let batch_rec = state_writer.reader().get_batch(batch_id).unwrap().unwrap();
+    assert_eq!(batch_rec.state, BatchState::Sealed);
 
     // 4. Sealed -> Conflicted & Derive new batch
     let conflict_mgr = ConflictManager::new(state_writer.clone());
@@ -144,29 +138,21 @@ fn test_batch_lifecycle_and_conflict_derivation() {
     assert_eq!(derived.baseline_entry_count, 1);
 
     // Verify parent batch state is now CONFLICTED
-    let parent_state: String = stmt
-        .query_row(rusqlite::params![batch_id.to_string()], |r| r.get(0))
-        .unwrap();
-    assert_eq!(parent_state, "CONFLICTED");
+    let parent_rec = state_writer.reader().get_batch(batch_id).unwrap().unwrap();
+    assert_eq!(parent_rec.state, BatchState::Conflicted);
 
     // Verify derived batch state is OPEN in SQLite with baseline carried over
-    let derived_state: String = stmt
-        .query_row(
-            rusqlite::params![derived.derived_batch_id.to_string()],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(derived_state, "OPEN");
-
+    let derived_rec = state_writer.reader().get_batch(derived.derived_batch_id).unwrap().unwrap();
+    assert_eq!(derived_rec.state, BatchState::Open);
     // Verify derived VFS loads correctly and has the updated content from parent
-    let derived_vfs = BatchVfs::load_from_db(&reader, derived.derived_batch_id).unwrap();
+    let derived_vfs = BatchVfs::load_from_reader(&state_writer.reader(), derived.derived_batch_id).unwrap();
     assert_eq!(derived_vfs.list_files().len(), 1);
     let app_entry = derived_vfs
         .get_file(std::path::Path::new("app.py"))
         .unwrap();
 
     let derived_content = blob_store
-        .get_blob(proj_id, &enc_key, &app_entry.blob_digest)
+        .get_blob(proj_id, &enc_key, app_entry.blob_digest())
         .unwrap();
     assert_eq!(derived_content, b"updated code\n");
 }
@@ -200,8 +186,7 @@ fn test_rename_case_only_and_multi_file_patch() {
         )
         .unwrap();
 
-    let reader = state_writer.open_reader().unwrap();
-    let mut vfs = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let mut vfs = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
     let committer =
         BatchHeadCommitter::new(blob_store.clone(), state_writer.clone(), enc_key.clone());
 
@@ -276,7 +261,7 @@ fn test_rename_case_only_and_multi_file_patch() {
     assert!(vfs.get_file(std::path::Path::new("bar.txt")).is_some());
 
     // Reload from SQLite to verify atomic persistence of both changes
-    let reloaded = BatchVfs::load_from_db(&reader, batch_id).unwrap();
+    let reloaded = BatchVfs::load_from_reader(&state_writer.reader(), batch_id).unwrap();
     assert!(reloaded.get_file(std::path::Path::new("Foo.txt")).is_none());
     assert!(reloaded.get_file(std::path::Path::new("bar.txt")).is_some());
     assert_eq!(reloaded.current_head_sequence(), 3);

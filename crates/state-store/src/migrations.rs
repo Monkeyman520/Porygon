@@ -230,6 +230,60 @@ pub const MIGRATIONS: &[Migration] = &[
         CREATE INDEX IF NOT EXISTS idx_audit_checkpoints_seq ON audit_checkpoints(sequence);
         "#,
     },
+    Migration {
+        version: 8,
+        name: "runtime_journals_and_host_calls",
+        sql: r#"
+        CREATE TABLE IF NOT EXISTS worktree_journal (
+            worktree_id TEXT PRIMARY KEY,
+            batch_id TEXT NOT NULL,
+            worktree_path TEXT NOT NULL UNIQUE,
+            branch_name TEXT,
+            locked INTEGER NOT NULL DEFAULT 1,
+            lock_reason TEXT,
+            status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'REMOVED')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_worktree_journal_batch ON worktree_journal(batch_id);
+        CREATE INDEX IF NOT EXISTS idx_worktree_journal_status ON worktree_journal(status);
+
+        CREATE TABLE IF NOT EXISTS monty_host_calls (
+            host_call_id TEXT PRIMARY KEY,
+            operation_id TEXT NOT NULL,
+            code_digest TEXT NOT NULL,
+            suspension_sequence INTEGER NOT NULL,
+            call_digest TEXT NOT NULL,
+            request_json TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            CONSTRAINT uq_op_seq UNIQUE (operation_id, suspension_sequence)
+        );
+        CREATE INDEX IF NOT EXISTS idx_host_calls_op ON monty_host_calls(operation_id);
+
+        CREATE TABLE IF NOT EXISTS publish_journal (
+            journal_id TEXT PRIMARY KEY,
+            batch_id TEXT NOT NULL,
+            relative_path TEXT NOT NULL,
+            change_type TEXT NOT NULL,
+            before_blob TEXT,
+            after_blob TEXT,
+            backup_path TEXT,
+            temporary_path TEXT,
+            step TEXT NOT NULL CHECK (step IN ('PREPARED', 'PREIMAGE_BACKED_UP', 'REPLACED', 'ROLLED_BACK', 'CLEANED_UP')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_publish_journal_batch ON publish_journal(batch_id);
+
+        CREATE TABLE IF NOT EXISTS publish_barriers (
+            batch_id TEXT PRIMARY KEY,
+            barrier TEXT NOT NULL CHECK (barrier IN ('START_PUBLISH', 'COMMIT_DECIDED', 'PUBLISHED', 'ROLLBACK_DECIDED', 'ROLLED_BACK', 'RECOVERY_REQUIRED')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    },
 ];
 
 pub fn compute_checksum(sql: &str) -> String {
