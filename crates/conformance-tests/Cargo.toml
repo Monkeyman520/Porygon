@@ -25,6 +25,7 @@ mcp-adapter = { path = "../mcp-adapter" }
 control-ui = { path = "../control-ui" }
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 uuid.workspace = true
 tempfile = "3.10"
 rusqlite.workspace = true
@@ -92,6 +93,10 @@ path = "../../tests/adversarial-fixtures/path_escape_matrix.rs"
 [[test]]
 name = "adversarial_path_journal_matrix"
 path = "../../tests/adversarial-fixtures/path_journal_matrix.rs"
+
+[[test]]
+name = "daemon_e2e_smoke"
+path = "../../tests/conformance/daemon_e2e_smoke.rs"
 
 [lints]
 workspace = true
