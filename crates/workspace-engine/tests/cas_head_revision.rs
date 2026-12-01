@@ -4,9 +4,7 @@ use state_store::StateStoreWriter;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
-use workspace_engine::{
-    BatchHeadCommitter, BatchVfs, VersionToken, VfsError, WriteAction, WriteFileItem,
-};
+use workspace_engine::{BatchHeadCommitter, BatchVfs, VersionToken, WriteAction, WriteFileItem};
 
 #[test]
 fn test_durable_cas_batch_head_advancement_and_lineage() {
@@ -41,7 +39,9 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
         .unwrap();
 
     let c1 = b"initial file 1\n";
-    let d1 = blob_store.put_blob(proj_id, &enc_key, c1).unwrap();
+    let d1 = blob_store
+        .put_blob(proj_id, domain::BatchId::new_v7(), &enc_key, c1)
+        .unwrap();
     state_writer
         .record_blob_reference(proj_id, &d1, c1.len() as u64)
         .unwrap();
@@ -105,13 +105,23 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
     assert_eq!(batch_rec.head_revision, 1);
 
     // Verify in SQLite that change_blobs record binds parent_revision=0 and attempt_id=att1
-    let snap = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
+    let snap = state_writer
+        .reader()
+        .get_batch_vfs_snapshot(batch_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(snap.change_blobs[0].sequence, 1);
     assert_eq!(snap.change_blobs[0].parent_revision, 0);
     assert_eq!(snap.change_blobs[0].attempt_id, Some(att1.to_string()));
-    assert_eq!(snap.change_blobs[0].before_blob.as_deref(), Some(d1.as_str()));
+    assert_eq!(
+        snap.change_blobs[0].before_blob.as_deref(),
+        Some(d1.as_str())
+    );
     assert!(snap.change_blobs[0].after_blob.is_some());
-    assert_ne!(snap.change_blobs[0].after_blob, snap.change_blobs[0].before_blob);
+    assert_ne!(
+        snap.change_blobs[0].after_blob,
+        snap.change_blobs[0].before_blob
+    );
     // Second commit: advances head from revision 1 -> 2
     let op2 = OperationId::new_v7();
     let att2 = domain::AttemptId::new_v7();
@@ -151,7 +161,11 @@ fn test_durable_cas_batch_head_advancement_and_lineage() {
     assert_eq!(batch_rec2.head_revision, 2);
 
     // Verify parent_revision on sequence 2 is 1
-    let snap2 = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
+    let snap2 = state_writer
+        .reader()
+        .get_batch_vfs_snapshot(batch_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(snap2.change_blobs[1].sequence, 2);
     assert_eq!(snap2.change_blobs[1].parent_revision, 1);
     assert_eq!(snap2.change_blobs[1].attempt_id, Some(att2.to_string()));

@@ -28,7 +28,7 @@ fn test_quota_exhaustion_concurrent_abort_ae5() {
         soft_warn,
         "At 94% usage, soft limit warning (>80%) must be true"
     );
-    manager.commit_reservation(94 * 1024);
+    manager.commit_reservation(initial_batch, 94 * 1024);
 
     let (used_bytes, reserved_bytes) = manager.current_usage();
     assert_eq!(used_bytes, 94 * 1024);

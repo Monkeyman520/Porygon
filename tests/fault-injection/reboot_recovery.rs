@@ -57,6 +57,13 @@ fn test_reboot_recovery_at_journal_boundaries_ae4_ae10() {
     // Simulate partial replacement: file_a has dirty/new bytes, backup has original
     fs::write(&file_a, b"PARTIALLY_WRITTEN_CORRUPTED_A").unwrap();
 
+    let evidence_a = publisher::TargetIdentityEvidence {
+        target_volume_id: None,
+        target_file_id: None,
+        observed_before_hash: None,
+        intended_after_hash: None,
+        target_existed: Some(true),
+    };
     let j_id_a = PublishJournal::record_file_prepared(
         &journal_conn,
         batch_id,
@@ -66,6 +73,7 @@ fn test_reboot_recovery_at_journal_boundaries_ae4_ae10() {
         Some("new-a-blob"),
         Some(&backup_a),
         None,
+        &evidence_a,
     )
     .unwrap();
     PublishJournal::update_step(&journal_conn, &j_id_a, FilePublishStep::Replaced).unwrap();
@@ -95,6 +103,13 @@ fn test_reboot_recovery_at_journal_boundaries_ae4_ae10() {
     fs::copy(&file_b, &backup_b).unwrap();
     fs::write(&file_b, b"COMMITTED_POSTIMAGE_B").unwrap();
 
+    let evidence_b = publisher::TargetIdentityEvidence {
+        target_volume_id: None,
+        target_file_id: None,
+        observed_before_hash: None,
+        intended_after_hash: None,
+        target_existed: Some(true),
+    };
     let j_id_b = PublishJournal::record_file_prepared(
         &journal_conn,
         batch_id2,
@@ -104,6 +119,7 @@ fn test_reboot_recovery_at_journal_boundaries_ae4_ae10() {
         Some("new-b-blob"),
         Some(&backup_b),
         None,
+        &evidence_b,
     )
     .unwrap();
     PublishJournal::update_step(&journal_conn, &j_id_b, FilePublishStep::Replaced).unwrap();

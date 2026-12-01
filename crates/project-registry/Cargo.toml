@@ -31,3 +31,7 @@ tempfile = "3.12"
 [[test]]
 name = "concurrency_race"
 required-features = ["test-hooks"]
+
+[lints]
+workspace = true
+

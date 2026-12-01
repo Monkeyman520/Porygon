@@ -1,7 +1,6 @@
 use crate::render::{OutputFormat, render_table};
 use state_store::CausalTraceRecord;
 
-
 #[derive(Debug, clap::Args)]
 pub struct QueryArgs {
     #[command(subcommand)]

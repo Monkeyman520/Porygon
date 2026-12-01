@@ -62,7 +62,9 @@ fn test_batch_lifecycle_and_conflict_derivation() {
 
     // 1. Initial batch in OPEN state with baseline
     let content = b"initial code\n";
-    let digest = blob_store.put_blob(proj_id, &enc_key, content).unwrap();
+    let digest = blob_store
+        .put_blob(proj_id, domain::BatchId::new_v7(), &enc_key, content)
+        .unwrap();
     state_writer
         .record_blob_reference(proj_id, &digest, content.len() as u64)
         .unwrap();
@@ -142,10 +144,15 @@ fn test_batch_lifecycle_and_conflict_derivation() {
     assert_eq!(parent_rec.state, BatchState::Conflicted);
 
     // Verify derived batch state is OPEN in SQLite with baseline carried over
-    let derived_rec = state_writer.reader().get_batch(derived.derived_batch_id).unwrap().unwrap();
+    let derived_rec = state_writer
+        .reader()
+        .get_batch(derived.derived_batch_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(derived_rec.state, BatchState::Open);
     // Verify derived VFS loads correctly and has the updated content from parent
-    let derived_vfs = BatchVfs::load_from_reader(&state_writer.reader(), derived.derived_batch_id).unwrap();
+    let derived_vfs =
+        BatchVfs::load_from_reader(&state_writer.reader(), derived.derived_batch_id).unwrap();
     assert_eq!(derived_vfs.list_files().len(), 1);
     let app_entry = derived_vfs
         .get_file(std::path::Path::new("app.py"))
@@ -162,7 +169,9 @@ fn test_rename_case_only_and_multi_file_patch() {
     let (_tmp, state_writer, blob_store, enc_key, proj_id, ws_id, batch_id) = setup_lifecycle_env();
 
     let c1 = b"file one\n";
-    let d1 = blob_store.put_blob(proj_id, &enc_key, c1).unwrap();
+    let d1 = blob_store
+        .put_blob(proj_id, domain::BatchId::new_v7(), &enc_key, c1)
+        .unwrap();
     state_writer
         .record_blob_reference(proj_id, &d1, c1.len() as u64)
         .unwrap();

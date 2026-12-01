@@ -176,10 +176,10 @@ pub fn slice_content(
 }
 
 fn apply_max_bytes(bytes: &[u8], max_bytes: Option<usize>) -> (Vec<u8>, bool) {
-    if let Some(limit) = max_bytes {
-        if bytes.len() > limit {
-            return (bytes[..limit].to_vec(), true);
-        }
+    if let Some(limit) = max_bytes
+        && bytes.len() > limit
+    {
+        return (bytes[..limit].to_vec(), true);
     }
     (bytes.to_vec(), false)
 }

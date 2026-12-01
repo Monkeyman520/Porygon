@@ -1,6 +1,7 @@
-use daemon::ipc::ControlClient;
+#![allow(unused)]
 use control_ui::ControlUiServer;
 use daemon::DaemonCoordinator;
+use daemon::ipc::ControlClient;
 use domain::{BatchId, ProjectId, WorkspaceId};
 use publisher::{CanonicalReviewArtifact, CanonicalReviewItem};
 use state_store::StateStoreWriter;
@@ -59,8 +60,7 @@ fn test_real_time_event_updates_within_500ms_acceptance() {
     let control_client = Arc::new(ControlClient::new(&ctl_pipe, "ui-operator"));
 
     // Start ControlUiServer
-    let mut ui_server =
-        ControlUiServer::new(control_client, "session-tok-realtime").unwrap();
+    let mut ui_server = ControlUiServer::new(control_client, "session-tok-realtime").unwrap();
     ui_server.start().unwrap();
     let ui_port = ui_server.port();
 

@@ -9,6 +9,7 @@ license.workspace = true
 domain = { path = "../domain" }
 protocol = { path = "../protocol" }
 policy = { path = "../policy" }
+application = { path = "../application" }
 state-store = { path = "../state-store" }
 content-store = { path = "../content-store" }
 workspace-engine = { path = "../workspace-engine" }
@@ -38,7 +39,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Pipes",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_System_Threading",
+    "Win32_System_SystemServices",
 ] }
 
 [target.'cfg(unix)'.dependencies]
@@ -47,3 +50,7 @@ libc.workspace = true
 [dev-dependencies]
 tempfile = "3.12"
 git-engine = { path = "../git-engine" }
+
+[lints]
+workspace = true
+

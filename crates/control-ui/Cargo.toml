@@ -25,3 +25,7 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3.12"
+
+[lints]
+workspace = true
+

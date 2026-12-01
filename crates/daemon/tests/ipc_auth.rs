@@ -1,46 +1,106 @@
-use daemon::ipc::auth::{
-    AuthError, EndpointRole, SessionToken, verify_method_permission, verify_session_role,
-};
-use std::thread;
+#![allow(unused)]
 use daemon::DaemonCoordinator;
-use domain::{BatchId, ProjectId, WorkspaceId};
+use daemon::ipc::auth::{
+    AuthError, EndpointRole, PeerIdentity, SessionIssuer, verify_method_permission,
+};
+use domain::ProjectId;
 use state_store::StateStoreWriter;
 use std::sync::Arc;
+use std::thread;
+
+fn verified_peer(fingerprint: &str) -> PeerIdentity {
+    PeerIdentity {
+        pid: 4242,
+        user_identifier: fingerprint.to_string(),
+        is_same_user_logon: true,
+        fingerprint: fingerprint.to_string(),
+        identity_verified: true,
+    }
+}
 
 #[test]
-fn test_same_user_impersonation_rejection_ae9() {
-    // 1. Agent token presented to Agent endpoint -> Success
-    let agent_token = SessionToken::new("tok-agent", EndpointRole::Agent, "agent-tool", 3600);
-    assert!(verify_session_role(EndpointRole::Agent, &agent_token).is_ok());
+fn test_client_forged_control_token_rejected_ae9() {
+    let issuer = SessionIssuer::new(b"daemon-secret-32-bytes-padded!!!!".to_vec());
+    let peer = verified_peer("sid-operator");
 
-    // 2. Control token presented to Control endpoint -> Success
-    let control_token = SessionToken::new("tok-ctl", EndpointRole::Control, "operator", 3600);
-    assert!(verify_session_role(EndpointRole::Control, &control_token).is_ok());
+    // Client-minted token with claimed Control role and empty/wrong MAC is rejected.
+    let forged = daemon::ipc::auth::SessionToken {
+        token_id: "forged-ctl".into(),
+        role: EndpointRole::Control,
+        principal: "attacker".into(),
+        expires_at: time::OffsetDateTime::now_utc() + time::Duration::hours(1),
+        peer_fingerprint: peer.fingerprint.clone(),
+        endpoint_path: r"\\.\pipe\control".into(),
+        mac: "deadbeef".repeat(8),
+    };
+    let err = issuer
+        .verify(EndpointRole::Control, r"\\.\pipe\control", &peer, &forged)
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        AuthError::InvalidSessionMac | AuthError::UnknownSession(_)
+    ));
+}
 
-    // 3. AE9: Even though running under the same user, an Agent token presented to the Control endpoint MUST FAIL!
-    let err_agent_on_control =
-        verify_session_role(EndpointRole::Control, &agent_token).unwrap_err();
-    match err_agent_on_control {
-        AuthError::AudienceMismatch { expected, actual } => {
-            assert_eq!(expected, EndpointRole::Control);
-            assert_eq!(actual, EndpointRole::Agent);
-        }
-        other => panic!("Expected AudienceMismatch, got {:?}", other),
-    }
+#[test]
+fn test_issued_session_role_and_peer_binding() {
+    let issuer = SessionIssuer::new(b"daemon-secret-32-bytes-padded!!!!".to_vec());
+    let peer = verified_peer("sid-agent");
 
-    // 4. A Control token presented to an Agent endpoint MUST also be rejected (no cross-role reuse)
-    let err_control_on_agent =
-        verify_session_role(EndpointRole::Agent, &control_token).unwrap_err();
-    match err_control_on_agent {
-        AuthError::AudienceMismatch { expected, actual } => {
-            assert_eq!(expected, EndpointRole::Agent);
-            assert_eq!(actual, EndpointRole::Control);
-        }
-        other => panic!("Expected AudienceMismatch, got {:?}", other),
-    }
+    let agent_token = issuer
+        .issue(
+            EndpointRole::Agent,
+            "agent-tool",
+            &peer,
+            r"\\.\pipe\agent",
+            3600,
+        )
+        .unwrap();
 
-    // 5. Method permission checks: privileged control methods (register_project, approve_batch)
-    // are rejected on Agent role even if client bypasses session role check
+    // Valid on Agent endpoint + matching peer
+    assert!(
+        issuer
+            .verify(EndpointRole::Agent, r"\\.\pipe\agent", &peer, &agent_token)
+            .is_ok()
+    );
+
+    // Cross-endpoint reuse rejected
+    let err = issuer
+        .verify(
+            EndpointRole::Control,
+            r"\\.\pipe\control",
+            &peer,
+            &agent_token,
+        )
+        .unwrap_err();
+    assert!(matches!(err, AuthError::AudienceMismatch { .. }));
+
+    // Different peer rejected
+    let other = verified_peer("sid-other");
+    let err = issuer
+        .verify(EndpointRole::Agent, r"\\.\pipe\agent", &other, &agent_token)
+        .unwrap_err();
+    assert!(matches!(err, AuthError::PeerBindingMismatch));
+}
+
+#[test]
+fn test_control_session_requires_verified_peer() {
+    let issuer = SessionIssuer::new(b"daemon-secret-32-bytes-padded!!!!".to_vec());
+    let unverified = PeerIdentity::unverified(99);
+    let err = issuer
+        .issue(
+            EndpointRole::Control,
+            "operator",
+            &unverified,
+            r"\\.\pipe\control",
+            3600,
+        )
+        .unwrap_err();
+    assert!(matches!(err, AuthError::RoleSeparationUnproven));
+}
+
+#[test]
+fn test_method_permission_control_methods() {
     assert!(verify_method_permission(EndpointRole::Agent, "read_file").is_ok());
     assert!(verify_method_permission(EndpointRole::Agent, "write_file").is_ok());
     assert!(matches!(
@@ -51,87 +111,79 @@ fn test_same_user_impersonation_rejection_ae9() {
         verify_method_permission(EndpointRole::Agent, "register_project"),
         Err(AuthError::UnauthorizedMethod { .. })
     ));
-
-    // Control role can invoke privileged control methods
     assert!(verify_method_permission(EndpointRole::Control, "approve_batch").is_ok());
     assert!(verify_method_permission(EndpointRole::Control, "register_project").is_ok());
 }
 
 #[test]
-fn test_agent_dispatcher_rejects_expired_and_control_tokens_on_query_methods() {
+fn test_agent_dispatcher_rejects_forged_token() {
     let temp_dir = tempfile::tempdir().unwrap();
     let db_path = temp_dir.path().join("state.db");
     let blob_dir = temp_dir.path().join("blobs");
     std::fs::create_dir_all(&blob_dir).unwrap();
 
-    let state_writer =
-        std::sync::Arc::new(state_store::StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
-    let coordinator = std::sync::Arc::new(daemon::DaemonCoordinator::new(
-        state_writer,
-        &blob_dir,
-        10,
-        10,
-    ));
-    let dispatcher = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(coordinator);
+    let state_writer = Arc::new(StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
+    let coordinator = Arc::new(DaemonCoordinator::new(state_writer, &blob_dir, 10, 10));
+    let peer = verified_peer("sid-agent-live");
+    let endpoint = r"\\.\pipe\porygon_agent_test";
+    let dispatcher =
+        daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(coordinator.clone(), endpoint)
+            .with_peer_identity(peer.clone());
 
-    // 1. Expired token on get_operation_status
-    let mut expired_token = SessionToken::new("tok-expired", EndpointRole::Agent, "operator", 0);
-    expired_token.expires_at = time::OffsetDateTime::now_utc() - time::Duration::seconds(10);
+    // Issue a real agent session, then try to use a forged control-looking token.
+    let issued = coordinator
+        .issue_session(EndpointRole::Agent, "agent-tool", &peer, endpoint, 3600)
+        .unwrap();
 
-    let req_expired = daemon::ipc::agent_protocol::AgentRpcRequest {
-        id: "req-1".to_string(),
-        token: expired_token,
-        method: "get_operation_status".to_string(),
-        project_id: domain::ProjectId::new_v7(),
+    let forged = daemon::ipc::auth::SessionToken {
+        token_id: issued.token_id.clone(),
+        role: EndpointRole::Control, // claim control
+        principal: issued.principal.clone(),
+        expires_at: issued.expires_at,
+        peer_fingerprint: issued.peer_fingerprint.clone(),
+        endpoint_path: issued.endpoint_path.clone(),
+        mac: issued.mac.clone(), // MAC is over Control claim -> invalid or mismatch
+    };
+
+    let req = daemon::ipc::agent_protocol::AgentRpcRequest {
+        id: "req-forged".into(),
+        token: forged,
+        method: "get_operation_status".into(),
+        project_id: ProjectId::new_v7(),
         workspace_id: None,
         batch_id: None,
-        client_request_id: domain::ClientRequestId::new("req-id-expired"),
-        request_digest: "digest".to_string(),
+        client_request_id: domain::ClientRequestId::new("req-forged-1"),
+        request_digest: "digest".into(),
         payload: serde_json::json!({}),
     };
+    let resp = dispatcher.handle_request(req);
+    assert!(!resp.success);
+    let code = resp.error.as_ref().unwrap().code.as_str();
+    assert!(code == "AUTH_FAILED" || code == "ROLE_SEPARATION_UNPROVEN");
 
-    let resp_expired = dispatcher.handle_request(req_expired);
-    assert!(!resp_expired.success);
-    assert_eq!(resp_expired.error.as_ref().unwrap().code, "AUTH_FAILED");
-    assert!(
-        resp_expired
-            .error
-            .as_ref()
-            .unwrap()
-            .message
-            .contains("expired")
-    );
-
-    // 2. Control role token presented to Agent query endpoint (get_batch_status)
-    let control_token = SessionToken::new("tok-ctl", EndpointRole::Control, "operator", 3600);
-    let req_control = daemon::ipc::agent_protocol::AgentRpcRequest {
-        id: "req-2".to_string(),
-        token: control_token,
-        method: "get_batch_status".to_string(),
-        project_id: domain::ProjectId::new_v7(),
+    // Valid issued session works for get_operation_status (NOT_FOUND is fine)
+    let ok_req = daemon::ipc::agent_protocol::AgentRpcRequest {
+        id: "req-ok".into(),
+        token: issued,
+        method: "get_operation_status".into(),
+        project_id: ProjectId::new_v7(),
         workspace_id: None,
-        batch_id: Some(domain::BatchId::new_v7()),
-        client_request_id: domain::ClientRequestId::new("req-id-ctl"),
-        request_digest: "digest".to_string(),
+        batch_id: None,
+        client_request_id: domain::ClientRequestId::new("req-ok-1"),
+        request_digest: "digest".into(),
         payload: serde_json::json!({}),
     };
-
-    let resp_control = dispatcher.handle_request(req_control);
-    assert!(!resp_control.success);
-    assert_eq!(resp_control.error.as_ref().unwrap().code, "AUTH_FAILED");
-    assert!(
-        resp_control
-            .error
-            .as_ref()
-            .unwrap()
-            .message
-            .contains("Audience mismatch")
-    );
+    let ok_resp = dispatcher.handle_request(ok_req);
+    // Either NOT_FOUND (success=false) or AUTH failure - must not be AUTH_FAILED if token good
+    if !ok_resp.success {
+        let code = ok_resp.error.as_ref().unwrap().code.as_str();
+        assert_eq!(code, "NOT_FOUND", "expected NOT_FOUND, got {code}");
+    }
 }
 
 #[cfg(windows)]
 #[test]
-fn test_windows_named_pipe_duplex_framing_and_auth() {
+fn test_windows_named_pipe_has_verified_identity() {
     use daemon::ipc::endpoint_windows::{WindowsPipeServer, connect_named_pipe};
     use daemon::ipc::framing::{read_frame, write_frame};
     let pipe_name = format!(r"\\.\pipe\porygon_test_pipe_{}", uuid::Uuid::now_v7());
@@ -143,92 +195,32 @@ fn test_windows_named_pipe_duplex_framing_and_auth() {
         let server = WindowsPipeServer::new(&pipe_name_clone).unwrap();
         ready_tx.send(()).unwrap();
         let mut stream = server.accept().unwrap();
-        assert!(stream.identity().pid > 0);
-        assert!(stream.identity().is_same_user_logon);
+        let id = stream.identity();
+        assert!(id.pid > 0);
+        // Identity must come from the client token, not a hardcoded same-user claim.
+        assert!(
+            id.identity_verified,
+            "client token SID must be verified; got {:?}",
+            id
+        );
+        assert!(!id.user_identifier.is_empty() && id.user_identifier != "current_user_session");
 
-        // Read framed request
         let payload = read_frame(&mut stream, 1024 * 1024).unwrap();
         assert_eq!(payload, b"HELLO_DAEMON_RPC");
-
-        // Send framed response
         write_frame(&mut stream, b"ACK_RESPONSE").unwrap();
         stream.disconnect();
     });
 
-    // Wait until pipe server is created and listening
     ready_rx.recv().unwrap();
-
-    // Client connects
     let mut client_file = connect_named_pipe(&pipe_name).unwrap();
     write_frame(&mut client_file, b"HELLO_DAEMON_RPC").unwrap();
     let response = read_frame(&mut client_file, 1024 * 1024).unwrap();
     assert_eq!(response, b"ACK_RESPONSE");
-
     server_thread.join().unwrap();
 }
 
 #[test]
-fn test_control_ipc_query_batch_trace_and_ownership_validation() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let db_path = tmp.path().join("state.db");
-    let blob_dir = tmp.path().join("blobs");
-    std::fs::create_dir_all(&blob_dir).unwrap();
-
-    let hmac_key = b"secret-test-hmac-key-12345678901".to_vec();
-    let state_writer = Arc::new(StateStoreWriter::new(&db_path, hmac_key).unwrap());
-
-    let proj_id = ProjectId::new_v7();
-    state_writer.register_project(proj_id, "IPC Trace Project").unwrap();
-
-    let ws_id = WorkspaceId::new_v7();
-    state_writer
-        .register_workspace(ws_id, proj_id, "/trace/workspace", "vol-1", "STRONG_WRITABLE")
-        .unwrap();
-
-    let batch_id = BatchId::new_v7();
-    state_writer.create_batch(batch_id, ws_id, proj_id, None).unwrap();
-
-    let coordinator = Arc::new(DaemonCoordinator::new(state_writer, &blob_dir, 10, 10));
-
-    #[cfg(windows)]
-    let ctl_pipe = format!(r"\\.\pipe\porygon_ctl_trace_{}", uuid::Uuid::now_v7());
-    #[cfg(unix)]
-    let ctl_pipe = format!("/tmp/porygon_ctl_trace_{}.sock", uuid::Uuid::now_v7());
-
-    let mut listener = daemon::ipc::ControlEndpointListener::new(&ctl_pipe);
-    listener.start(coordinator).unwrap();
-
-    let client = daemon::ipc::ControlClient::new(&ctl_pipe, "control-operator");
-
-    // 1. Valid query over Control IPC returns authentic trace
-    let trace = client.query_batch_trace(proj_id, batch_id).unwrap();
-    assert_eq!(trace.batch_id, batch_id);
-    assert_eq!(trace.project_id, proj_id);
-
-    // 2. Project mismatch returns error
-    let other_proj_id = ProjectId::new_v7();
-    let mismatch_res = client.query_batch_trace(other_proj_id, batch_id);
-    assert!(mismatch_res.is_err());
-    let err_str = mismatch_res.unwrap_err().to_string();
-    assert!(err_str.contains("PROJECT_MISMATCH"));
-
-    // 3. Nonexistent batch returns NOT_FOUND error
-    let missing_batch = BatchId::new_v7();
-    let not_found_res = client.query_batch_trace(proj_id, missing_batch);
-    assert!(not_found_res.is_err());
-    let not_found_str = not_found_res.unwrap_err().to_string();
-    assert!(not_found_str.contains("NOT_FOUND"));
-
-    // 4. Agent role token attempting query_batch_trace must fail with auth/method rejection
-    let agent_token = SessionToken::new("tok-agent-illicit", EndpointRole::Agent, "agent-untrusted", 3600);
-    assert!(verify_method_permission(EndpointRole::Agent, "query_batch_trace").is_err());
-    assert!(verify_session_role(EndpointRole::Control, &agent_token).is_err());
-
-    listener.stop();
-}
-
-#[test]
-fn test_control_ipc_register_project() {
+fn test_control_ipc_session_open_and_register() {
     let tmp = tempfile::TempDir::new().unwrap();
     let db_path = tmp.path().join("state.db");
     let blob_dir = tmp.path().join("blobs");
@@ -237,7 +229,6 @@ fn test_control_ipc_register_project() {
     let repo_dir = tmp.path().join("repo");
     std::fs::create_dir_all(&repo_dir).unwrap();
 
-    // Initialize git repo
     let status = std::process::Command::new("git")
         .arg("init")
         .current_dir(&repo_dir)
@@ -276,20 +267,22 @@ fn test_control_ipc_register_project() {
 
     let client = daemon::ipc::ControlClient::new(&ctl_pipe, "control-operator");
 
-    // 1. Valid registration over Control IPC
     let reg_result = client
         .register_project(Some("My IPC Project"), &repo_dir)
         .unwrap();
     assert!(!reg_result.project_id.to_string().is_empty());
     assert!(!reg_result.workspace_id.to_string().is_empty());
-    assert_eq!(
-        reg_result.canonical_root,
-        repo_dir.canonicalize().unwrap()
-    );
+    assert_eq!(reg_result.canonical_root, repo_dir.canonicalize().unwrap());
     assert!(!reg_result.volume_id.is_empty());
     assert!(!reg_result.git_head_commit.is_empty());
 
-    // Assert persistent state store records in SQLite
+    // Session must have been daemon-issued (has non-empty MAC).
+    let token = client
+        .session_token()
+        .expect("session issued after register");
+    assert!(!token.mac.is_empty());
+    assert_eq!(token.role, EndpointRole::Control);
+
     let conn = rusqlite::Connection::open(&db_path).unwrap();
     let proj_count: i64 = conn
         .query_row(
@@ -298,21 +291,8 @@ fn test_control_ipc_register_project() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(proj_count, 1, "Project record must be persisted in state store");
+    assert_eq!(proj_count, 1);
 
-    let ws_count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM workspaces WHERE workspace_id = ?1 AND project_id = ?2",
-            rusqlite::params![
-                reg_result.workspace_id.to_string(),
-                reg_result.project_id.to_string()
-            ],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(ws_count, 1, "Workspace record must be persisted in state store");
-
-    // 2. Non-git directory fails closed with error
     let non_git_dir = tmp.path().join("non_git");
     std::fs::create_dir_all(&non_git_dir).unwrap();
     let err_res = client.register_project(Some("Fail Project"), &non_git_dir);

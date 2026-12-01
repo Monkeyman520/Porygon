@@ -1,6 +1,5 @@
 use command_runner::{CommandProfile, CommandSandboxGrade, ProfileRunner};
 use sha2::{Digest, Sha256};
-use std::path::Path;
 use tempfile::TempDir;
 
 #[test]
@@ -32,6 +31,15 @@ fn test_sandbox_isolation_and_evidence_generation() {
         &expected_sha256,
     );
     profile.allowed_args_template = vec!["version".to_string()];
+    // Job Object is process-tree containment only (Spec §15); not Strong.
+    #[cfg(windows)]
+    {
+        profile.sandbox_grade = CommandSandboxGrade::ProcessTreeContained;
+    }
+    #[cfg(not(windows))]
+    {
+        profile.sandbox_grade = CommandSandboxGrade::CompatibilityMode;
+    }
 
     #[cfg(windows)]
     let runner: Box<dyn ProfileRunner> =
@@ -52,7 +60,10 @@ fn test_sandbox_isolation_and_evidence_generation() {
     assert!(!evidence.stderr_digest.is_empty());
 
     #[cfg(windows)]
-    assert_eq!(evidence.sandbox_grade, CommandSandboxGrade::StrongIsolated);
+    assert_eq!(
+        evidence.sandbox_grade,
+        CommandSandboxGrade::ProcessTreeContained
+    );
 
     let evidence_digest = evidence.compute_evidence_digest();
     assert_eq!(evidence_digest.len(), 64);

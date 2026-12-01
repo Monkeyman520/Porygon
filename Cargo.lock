@@ -89,13 +89,22 @@ dependencies = [
 name = "application"
 version = "0.1.0"
 dependencies = [
+ "content-store",
  "domain",
+ "getrandom 0.2.17",
+ "hex",
+ "hmac 0.12.1",
  "policy",
+ "project-registry",
  "protocol",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "state-store",
+ "tempfile",
  "thiserror",
  "time",
+ "uuid",
 ]
 
 [[package]]
@@ -454,6 +463,7 @@ version = "0.1.0"
 dependencies = [
  "domain",
  "hex",
+ "libc",
  "platform-fs",
  "protocol",
  "serde",
@@ -499,6 +509,7 @@ dependencies = [
  "daemon",
  "domain",
  "git-engine",
+ "hex",
  "mcp-adapter",
  "monty-adapter",
  "platform-fs",
@@ -509,9 +520,12 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "state-store",
  "tempfile",
  "text-policy",
+ "thiserror",
+ "time",
  "uuid",
  "workspace-engine",
 ]
@@ -637,6 +651,7 @@ dependencies = [
 name = "daemon"
 version = "0.1.0"
 dependencies = [
+ "application",
  "chacha20poly1305",
  "command-runner",
  "content-store",
@@ -1143,6 +1158,7 @@ dependencies = [
  "content-store",
  "domain",
  "hex",
+ "libc",
  "platform-fs",
  "protocol",
  "rusqlite",

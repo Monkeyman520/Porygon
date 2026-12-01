@@ -1,6 +1,8 @@
 use crate::coordinator::DaemonCoordinator;
 use crate::ipc::agent_protocol::{AgentRpcRequest, AgentRpcResponse};
-use crate::ipc::auth::EndpointRole;
+use crate::ipc::auth::{
+    AuthError, EndpointRole, PeerIdentity, is_session_bootstrap_method, require_role_separation,
+};
 use crate::ipc::framing::{DEFAULT_MAX_FRAME_BYTES, read_frame, write_frame};
 use state_store::AdmissionRequest;
 use std::io::{Read, Write};
@@ -9,19 +11,68 @@ use std::sync::Arc;
 /// Dispatches requests received on the Agent IPC endpoint.
 pub struct AgentRpcDispatcher {
     coordinator: Arc<DaemonCoordinator>,
+    endpoint_path: String,
+    peer: PeerIdentity,
 }
 
 impl AgentRpcDispatcher {
-    pub fn new(coordinator: Arc<DaemonCoordinator>) -> Self {
-        Self { coordinator }
+    pub fn new(coordinator: Arc<DaemonCoordinator>, endpoint_path: impl Into<String>) -> Self {
+        Self {
+            coordinator,
+            endpoint_path: endpoint_path.into(),
+            peer: PeerIdentity::unverified(0),
+        }
+    }
+
+    /// Binds the OS-authenticated peer identity for this connection (Spec §4, §20).
+    pub fn with_peer_identity(mut self, peer: PeerIdentity) -> Self {
+        self.peer = peer;
+        self
+    }
+
+    pub fn endpoint_path(&self) -> &str {
+        &self.endpoint_path
+    }
+
+    pub fn peer(&self) -> &PeerIdentity {
+        &self.peer
+    }
+
+    fn handle_session_open(&self, req: AgentRpcRequest) -> AgentRpcResponse {
+        let principal = req
+            .payload
+            .get("principal")
+            .and_then(|v| v.as_str())
+            .unwrap_or("agent")
+            .to_string();
+        match self.coordinator.issue_session(
+            EndpointRole::Agent,
+            principal,
+            &self.peer,
+            &self.endpoint_path,
+            3600,
+        ) {
+            Ok(token) => AgentRpcResponse {
+                id: req.id,
+                success: true,
+                operation_id: None,
+                state: None,
+                result: Some(serde_json::json!({ "token": token })),
+                error: None,
+            },
+            Err(e) => AgentRpcResponse::err(req.id, "AUTH_FAILED", e.to_string(), false),
+        }
     }
 
     /// Handles a single incoming Agent RPC request, executing admission or query and returning a response.
     pub fn handle_request(&self, req: AgentRpcRequest) -> AgentRpcResponse {
         let req_id = req.id.clone();
 
-        // Strict Agent endpoint allowlist according to Spec §20, §21.1 and T0016 acceptance.
-        // Shell, exec, and human-only control methods are strictly forbidden.
+        // Bootstrap: issue a daemon-signed session bound to this OS peer + physical endpoint.
+        if is_session_bootstrap_method(&req.method) {
+            return self.handle_session_open(req);
+        }
+
         let is_allowed_agent_method = matches!(
             req.method.as_str(),
             "read_file"
@@ -52,12 +103,21 @@ impl AgentRpcDispatcher {
             );
         }
 
-        // Enforce physical endpoint role and token audience/expiry verification (Spec §4, §20)
-        if let Err(e) = crate::ipc::auth::verify_session_role(EndpointRole::Agent, &req.token) {
-            return AgentRpcResponse::err(req_id, "AUTH_FAILED", e.to_string(), false);
+        // Verify daemon-issued session against peer + endpoint (never trust client role claims).
+        if let Err(e) = self.coordinator.verify_session(
+            EndpointRole::Agent,
+            &self.endpoint_path,
+            &self.peer,
+            &req.token,
+        ) {
+            let code = match e {
+                AuthError::RoleSeparationUnproven => "ROLE_SEPARATION_UNPROVEN",
+                AuthError::Expired(_) => "AUTH_FAILED",
+                _ => "AUTH_FAILED",
+            };
+            return AgentRpcResponse::err(req_id, code, e.to_string(), false);
         }
 
-        // 1. Status / Query method: "get_operation_status"
         if req.method == "get_operation_status" {
             let op_res = self.coordinator.query_operation_by_client_request(
                 &req.token.principal,
@@ -80,7 +140,6 @@ impl AgentRpcDispatcher {
             };
         }
 
-        // 2. Status / Query method: "get_batch_status"
         if req.method == "get_batch_status" {
             let Some(batch_id) = req.batch_id else {
                 return AgentRpcResponse::err(
@@ -111,7 +170,6 @@ impl AgentRpcDispatcher {
             };
         }
 
-        // 3. Operational tool mutations (read_file, write_file, git_inspect, git_mutate, monty_transform, batch_create, batch_seal, etc.)
         let admission_req = AdmissionRequest::new(
             domain::OperationId::new_v7(),
             req.project_id,
@@ -134,11 +192,12 @@ impl AgentRpcDispatcher {
         match self.coordinator.handle_admit_operation(
             EndpointRole::Agent,
             &req.token,
+            &self.peer,
+            &self.endpoint_path,
             &req.method,
             admission_req,
         ) {
             Ok((op_id, state)) => {
-                // If the operation already completed in a prior attempt, fetch its result
                 let mut result_json = None;
                 if let Ok(Some(rec)) = self.coordinator.query_operation(op_id) {
                     if let Some(r) = rec.result_json {
@@ -156,6 +215,9 @@ impl AgentRpcDispatcher {
                         false,
                     )
                 }
+                crate::coordinator::CoordinatorError::Auth(AuthError::RoleSeparationUnproven) => {
+                    AgentRpcResponse::err(req_id, "ROLE_SEPARATION_UNPROVEN", e.to_string(), false)
+                }
                 _ => AgentRpcResponse::err(req_id, "ADMISSION_FAILED", e.to_string(), false),
             },
         }
@@ -166,7 +228,7 @@ impl AgentRpcDispatcher {
         loop {
             let frame = match read_frame(&mut stream, DEFAULT_MAX_FRAME_BYTES) {
                 Ok(bytes) => bytes,
-                Err(_) => break, // EOF or disconnected
+                Err(_) => break,
             };
 
             let req: AgentRpcRequest = match serde_json::from_slice(&frame) {
@@ -193,4 +255,13 @@ impl AgentRpcDispatcher {
             }
         }
     }
+
+    /// Convenience constructor used by tests that have no live OS peer.
+    pub fn for_test(coordinator: Arc<DaemonCoordinator>, endpoint_path: impl Into<String>) -> Self {
+        Self::new(coordinator, endpoint_path)
+    }
 }
+
+// Silence unused import when require_role_separation is only used via coordinator path.
+#[allow(unused_imports)]
+use require_role_separation as _require_role_separation;

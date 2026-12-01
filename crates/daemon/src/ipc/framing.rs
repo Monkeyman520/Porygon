@@ -43,9 +43,7 @@ pub fn validate_json_depth(bytes: &[u8], max_depth: usize) -> Result<(), Framing
                     }
                 }
                 b'}' | b']' => {
-                    if depth > 0 {
-                        depth -= 1;
-                    }
+                    depth = depth.saturating_sub(1);
                 }
                 _ => {}
             }

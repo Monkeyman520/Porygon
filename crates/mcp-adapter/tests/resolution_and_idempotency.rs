@@ -1,3 +1,4 @@
+#![allow(unused)]
 use domain::{BatchId, ProjectId, WorkspaceId};
 use mcp_adapter::client::AgentClient;
 use mcp_adapter::protocol::JsonRpcRequest;
@@ -17,8 +18,7 @@ fn test_mcp_unregistered_project_returns_project_not_found_meta() {
     let blob_dir = temp_dir.path().join("blobs");
     fs::create_dir_all(&blob_dir).unwrap();
 
-    let state_writer =
-        Arc::new(StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
+    let state_writer = Arc::new(StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
     let coordinator = Arc::new(daemon::DaemonCoordinator::new(
         state_writer.clone(),
         &blob_dir,
@@ -28,7 +28,9 @@ fn test_mcp_unregistered_project_returns_project_not_found_meta() {
 
     // Register valid project A
     let registered_proj = ProjectId::new_v7();
-    state_writer.register_project(registered_proj, "proj-a").unwrap();
+    state_writer
+        .register_project(registered_proj, "proj-a")
+        .unwrap();
 
     // Create unregistered project B
     let unregistered_proj = ProjectId::new_v7();
@@ -41,15 +43,23 @@ fn test_mcp_unregistered_project_returns_project_not_found_meta() {
     let endpoint_clone = endpoint_name.clone();
     let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
         coordinator.clone(),
+        endpoint_clone.clone(),
     ));
 
+    let coordinator_for_server = coordinator.clone();
     let server_handle = thread::spawn(move || {
+        let coordinator = coordinator_for_server;
         #[cfg(windows)]
         {
             use daemon::ipc::endpoint_windows::WindowsPipeServer;
             let pipe_server = WindowsPipeServer::new(&endpoint_clone).unwrap();
             if let Ok(mut stream) = pipe_server.accept() {
-                dispatcher.serve_connection(&mut stream);
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(stream.identity().clone());
+                d.serve_connection(&mut stream);
                 stream.disconnect();
             }
         }
@@ -57,8 +67,13 @@ fn test_mcp_unregistered_project_returns_project_not_found_meta() {
         {
             use daemon::ipc::endpoint_linux::LinuxUnixServer;
             let unix_server = LinuxUnixServer::new(&endpoint_clone).unwrap();
-            if let Ok((stream, _)) = unix_server.accept() {
-                dispatcher.serve_connection(stream);
+            if let Ok((stream, identity)) = unix_server.accept() {
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(identity);
+                d.serve_connection(stream);
             }
         }
     });
@@ -87,8 +102,13 @@ fn test_mcp_unregistered_project_returns_project_not_found_meta() {
         })),
     };
 
-    let resp = server.handle_request(call_req).expect("Response must be returned");
-    assert!(resp.error.is_none(), "Tool failures must return JSON-RPC success with isError=true");
+    let resp = server
+        .handle_request(call_req)
+        .expect("Response must be returned");
+    assert!(
+        resp.error.is_none(),
+        "Tool failures must return JSON-RPC success with isError=true"
+    );
 
     let result = resp.result.expect("Result must be present");
     assert_eq!(result["isError"], true);
@@ -106,8 +126,7 @@ fn test_mcp_client_request_id_preservation_and_deduplication() {
     let blob_dir = temp_dir.path().join("blobs");
     fs::create_dir_all(&blob_dir).unwrap();
 
-    let state_writer =
-        Arc::new(StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
+    let state_writer = Arc::new(StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
     let coordinator = Arc::new(daemon::DaemonCoordinator::new(
         state_writer.clone(),
         &blob_dir,
@@ -119,7 +138,9 @@ fn test_mcp_client_request_id_preservation_and_deduplication() {
     let workspace_id = WorkspaceId::new_v7();
     let batch_id = BatchId::new_v7();
 
-    state_writer.register_project(project_id, "dedup-proj").unwrap();
+    state_writer
+        .register_project(project_id, "dedup-proj")
+        .unwrap();
     state_writer
         .register_workspace(
             workspace_id,
@@ -134,23 +155,37 @@ fn test_mcp_client_request_id_preservation_and_deduplication() {
         .unwrap();
 
     #[cfg(windows)]
-    let endpoint_name = format!(r"\\.\pipe\porygon_agent_dedup_test_{}", uuid::Uuid::now_v7());
+    let endpoint_name = format!(
+        r"\\.\pipe\porygon_agent_dedup_test_{}",
+        uuid::Uuid::now_v7()
+    );
     #[cfg(unix)]
-    let endpoint_name = format!("/tmp/porygon_agent_dedup_test_{}.sock", uuid::Uuid::now_v7());
+    let endpoint_name = format!(
+        "/tmp/porygon_agent_dedup_test_{}.sock",
+        uuid::Uuid::now_v7()
+    );
 
     let endpoint_clone = endpoint_name.clone();
     let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
         coordinator.clone(),
+        endpoint_clone.clone(),
     ));
 
+    let coordinator_for_server = coordinator.clone();
     let server_handle = thread::spawn(move || {
+        let coordinator = coordinator_for_server;
         #[cfg(windows)]
         {
             use daemon::ipc::endpoint_windows::WindowsPipeServer;
             let pipe_server = WindowsPipeServer::new(&endpoint_clone).unwrap();
             for _ in 0..2 {
                 if let Ok(mut stream) = pipe_server.accept() {
-                    dispatcher.serve_connection(&mut stream);
+                    let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                        coordinator.clone(),
+                        endpoint_clone.clone(),
+                    )
+                    .with_peer_identity(stream.identity().clone());
+                    d.serve_connection(&mut stream);
                     stream.disconnect();
                 }
             }
@@ -160,8 +195,13 @@ fn test_mcp_client_request_id_preservation_and_deduplication() {
             use daemon::ipc::endpoint_linux::LinuxUnixServer;
             let unix_server = LinuxUnixServer::new(&endpoint_clone).unwrap();
             for _ in 0..2 {
-                if let Ok((stream, _)) = unix_server.accept() {
-                    dispatcher.serve_connection(stream);
+                if let Ok((stream, identity)) = unix_server.accept() {
+                    let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                        coordinator.clone(),
+                        endpoint_clone.clone(),
+                    )
+                    .with_peer_identity(identity);
+                    d.serve_connection(stream);
                 }
             }
         }
@@ -196,7 +236,9 @@ fn test_mcp_client_request_id_preservation_and_deduplication() {
         })),
     };
 
-    let resp1 = server.handle_request(call_req1).expect("Response 1 returned");
+    let resp1 = server
+        .handle_request(call_req1)
+        .expect("Response 1 returned");
     assert_eq!(resp1.result.as_ref().unwrap()["isError"], false);
 
     // 2. Second invocation with identical client_request_id (retry)
@@ -215,7 +257,9 @@ fn test_mcp_client_request_id_preservation_and_deduplication() {
         })),
     };
 
-    let resp2 = server.handle_request(call_req2).expect("Response 2 returned");
+    let resp2 = server
+        .handle_request(call_req2)
+        .expect("Response 2 returned");
     assert_eq!(resp2.result.as_ref().unwrap()["isError"], false);
 
     // Assert that the daemon dispatcher deduplicated and returned the same operation
@@ -228,7 +272,10 @@ fn test_mcp_client_request_id_preservation_and_deduplication() {
         )
         .unwrap();
 
-    assert_eq!(op_count, 1, "Exactly one operation must be admitted for fixed client_request_id");
+    assert_eq!(
+        op_count, 1,
+        "Exactly one operation must be admitted for fixed client_request_id"
+    );
 
     let _ = server_handle.join();
 }
@@ -251,7 +298,10 @@ fn test_mcp_adapter_binary_fail_fast_in_unconfigured_dir() {
     assert_eq!(output.status.code(), Some(1));
 
     // Stdout must be strictly 0 bytes (stdout purity)
-    assert!(output.stdout.is_empty(), "Stdout must be completely empty on startup failure");
+    assert!(
+        output.stdout.is_empty(),
+        "Stdout must be completely empty on startup failure"
+    );
 
     // Stderr must contain actionable diagnostic pointing to porygon project register
     let stderr = String::from_utf8_lossy(&output.stderr);

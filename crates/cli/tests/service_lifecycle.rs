@@ -1,3 +1,4 @@
+#![allow(unused)]
 use cli::service::installer::{ServiceInstaller, ServiceStatus};
 use cli::service::systemd::SystemdManager;
 use cli::service::windows_service::WindowsServiceManager;

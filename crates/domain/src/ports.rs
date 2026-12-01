@@ -20,4 +20,3 @@ pub trait KeyProvider: Send + Sync {
     /// Obtains the raw master key material for the specified project.
     fn get_project_key(&self, project_id: &ProjectId) -> Result<Vec<u8>, PortError>;
 }
-

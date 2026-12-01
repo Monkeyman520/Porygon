@@ -53,7 +53,7 @@ impl RevealCommand {
 
         let event = SecretRevealAuditEvent {
             event_id: format!("audit-rev-{}", uuid::Uuid::now_v7()),
-            operator_principal: client.session_token().principal.clone(),
+            operator_principal: client.operator_principal().to_string(),
             secret_identifier: secret_identifier.to_string(),
             secret_sha256,
             destination_sink: destination_label.to_string(),

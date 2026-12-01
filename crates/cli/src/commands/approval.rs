@@ -37,7 +37,7 @@ impl ApprovalCommand {
         let approval = HumanApprovalRecord::new(
             &approval_id,
             batch_id.to_string(),
-            &client.session_token().principal,
+            client.operator_principal(),
             canonical_artifact_digest,
             manifest_digest,
             3600, // 1 hour approval validity

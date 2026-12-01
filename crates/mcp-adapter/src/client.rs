@@ -18,13 +18,15 @@ pub enum AgentClientError {
     Daemon { code: String, message: String },
     #[error("Transport disconnected")]
     Disconnected,
+    #[error("Session bootstrap failed: {0}")]
+    SessionBootstrap(String),
 }
 
-/// Agent IPC client connecting to the daemon's local Agent endpoint over OS transport (Named Pipe / Unix Socket).
-/// Holds zero durable state; disposable per session.
+/// Agent IPC client. Sessions are daemon-issued via session_open and bound to the OS peer.
 pub struct AgentClient {
     endpoint_path: String,
-    session_token: SessionToken,
+    operator_principal: String,
+    session_token: std::sync::Mutex<Option<SessionToken>>,
     project_id: ProjectId,
     workspace_id: Option<WorkspaceId>,
 }
@@ -36,15 +38,10 @@ impl AgentClient {
         project_id: ProjectId,
         workspace_id: Option<WorkspaceId>,
     ) -> Self {
-        let token = SessionToken::new(
-            format!("tok-agent-{}", uuid::Uuid::now_v7()),
-            EndpointRole::Agent,
-            operator_principal,
-            3600, // 1 hour lifetime for MCP agent session
-        );
         Self {
             endpoint_path: endpoint_path.into(),
-            session_token: token,
+            operator_principal: operator_principal.into(),
+            session_token: std::sync::Mutex::new(None),
             project_id,
             workspace_id,
         }
@@ -62,24 +59,66 @@ impl AgentClient {
         self.workspace_id
     }
 
-    pub fn session_token(&self) -> &SessionToken {
-        &self.session_token
+    pub fn session_token(&self) -> Option<SessionToken> {
+        self.session_token.lock().ok().and_then(|g| g.clone())
     }
 
-    /// Connects to the local OS Agent IPC endpoint (Spec §20).
     #[cfg(windows)]
     pub fn connect(&self) -> Result<std::fs::File, AgentClientError> {
         daemon::ipc::endpoint_windows::connect_named_pipe(&self.endpoint_path)
             .map_err(AgentClientError::Io)
     }
 
-    /// Connects to the local OS Agent IPC endpoint (Spec §20).
     #[cfg(unix)]
     pub fn connect(&self) -> Result<std::os::unix::net::UnixStream, AgentClientError> {
         std::os::unix::net::UnixStream::connect(&self.endpoint_path).map_err(AgentClientError::Io)
     }
 
-    /// Invokes a method on the daemon over an active duplex stream.
+    /// Bootstraps a daemon-signed Agent session for this OS peer.
+    pub fn connect_authorized<S: Read + Write>(
+        &self,
+        stream: &mut S,
+    ) -> Result<SessionToken, AgentClientError> {
+        let req = AgentRpcRequest {
+            id: format!("agent-session-{}", uuid::Uuid::now_v7()),
+            token: bootstrap_token(&self.endpoint_path),
+            method: "session_open".to_string(),
+            project_id: self.project_id,
+            workspace_id: self.workspace_id,
+            batch_id: None,
+            client_request_id: ClientRequestId::new(format!(
+                "req-session-{}",
+                uuid::Uuid::now_v7()
+            )),
+            request_digest: String::new(),
+            payload: serde_json::json!({ "principal": self.operator_principal }),
+        };
+        let req_bytes = serde_json::to_vec(&req)?;
+        write_frame(stream, &req_bytes)?;
+        let resp_bytes = read_frame(stream, DEFAULT_MAX_FRAME_BYTES)?;
+        let resp: AgentRpcResponse = serde_json::from_slice(&resp_bytes)?;
+        if !resp.success {
+            let msg = resp
+                .error
+                .map(|e| format!("[{}] {}", e.code, e.message))
+                .unwrap_or_else(|| "session_open failed".into());
+            return Err(AgentClientError::SessionBootstrap(msg));
+        }
+        let result = resp
+            .result
+            .ok_or_else(|| AgentClientError::SessionBootstrap("missing result".into()))?;
+        let token_val = result
+            .get("token")
+            .cloned()
+            .ok_or_else(|| AgentClientError::SessionBootstrap("missing token".into()))?;
+        let token: SessionToken = serde_json::from_value(token_val)
+            .map_err(|e| AgentClientError::SessionBootstrap(e.to_string()))?;
+        if let Ok(mut guard) = self.session_token.lock() {
+            *guard = Some(token.clone());
+        }
+        Ok(token)
+    }
+
     pub fn call_stream<S: Read + Write>(
         &self,
         stream: &mut S,
@@ -88,6 +127,20 @@ impl AgentClient {
         client_request_id: ClientRequestId,
         payload: serde_json::Value,
     ) -> Result<AgentRpcResponse, AgentClientError> {
+        let token = {
+            let guard = self
+                .session_token
+                .lock()
+                .map_err(|_| AgentClientError::SessionBootstrap("session lock poisoned".into()))?;
+            match guard.as_ref() {
+                Some(t) => t.clone(),
+                None => {
+                    drop(guard);
+                    self.connect_authorized(stream)?
+                }
+            }
+        };
+
         let payload_bytes = serde_json::to_vec(&payload)?;
         let mut hasher = Sha256::new();
         hasher.update(&payload_bytes);
@@ -95,7 +148,7 @@ impl AgentClient {
 
         let req = AgentRpcRequest {
             id: format!("mcp-req-{}", uuid::Uuid::now_v7()),
-            token: self.session_token.clone(),
+            token,
             method: method.to_string(),
             project_id: self.project_id,
             workspace_id: self.workspace_id,
@@ -128,7 +181,6 @@ impl AgentClient {
         Ok(resp)
     }
 
-    /// Connects to the daemon endpoint, sends a request, and receives the response.
     pub fn call(
         &self,
         method: &str,
@@ -138,5 +190,17 @@ impl AgentClient {
     ) -> Result<AgentRpcResponse, AgentClientError> {
         let mut conn = self.connect()?;
         self.call_stream(&mut conn, method, batch_id, client_request_id, payload)
+    }
+}
+
+fn bootstrap_token(endpoint_path: &str) -> SessionToken {
+    SessionToken {
+        token_id: "bootstrap".into(),
+        role: EndpointRole::Agent,
+        principal: "bootstrap".into(),
+        expires_at: time::OffsetDateTime::now_utc() + time::Duration::minutes(1),
+        peer_fingerprint: "bootstrap".into(),
+        endpoint_path: endpoint_path.to_string(),
+        mac: String::new(),
     }
 }

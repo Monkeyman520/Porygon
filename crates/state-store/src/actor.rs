@@ -122,6 +122,8 @@ pub(crate) enum DbCommand {
         expected_parent_revision: Option<u64>,
         blobs: Vec<(ProjectId, String, u64)>,
         changes: Vec<domain::ChangeBlob>,
+        /// Optional worker fencing check: (operation_id, expected claim_generation).
+        expected_generation: Option<(OperationId, u64)>,
         reply: Sender<Result<(), StateStoreError>>,
     },
     CreateBatchWithBaseline {
@@ -385,6 +387,7 @@ impl StateStoreWriter {
         expected_parent_revision: Option<u64>,
         blobs: Vec<(ProjectId, String, u64)>,
         changes: Vec<domain::ChangeBlob>,
+        expected_generation: Option<(OperationId, u64)>,
     ) -> Result<(), StateStoreError> {
         let (reply, rx) = channel();
         self.sender
@@ -393,6 +396,7 @@ impl StateStoreWriter {
                 expected_parent_revision,
                 blobs,
                 changes,
+                expected_generation,
                 reply,
             })
             .map_err(|_| StateStoreError::ChannelClosed)?;
@@ -422,7 +426,6 @@ impl StateStoreWriter {
         rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
     }
 
-
     /// Advances the monotonic database epoch counter with a new nonce via the serialized writer actor.
     pub fn advance_database_epoch(
         &self,
@@ -437,7 +440,6 @@ impl StateStoreWriter {
             .map_err(|_| StateStoreError::ChannelClosed)?;
         rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
     }
-
 }
 
 fn run_writer_loop(
@@ -474,7 +476,9 @@ fn run_writer_loop(
                 name,
                 reply,
             } => {
-                let _ = reply.send(crate::handlers::register_project(&mut conn, project_id, &name));
+                let _ = reply.send(crate::handlers::register_project(
+                    &mut conn, project_id, &name,
+                ));
             }
             DbCommand::RegisterWorkspace {
                 workspace_id,
@@ -581,10 +585,7 @@ fn run_writer_loop(
                 reply,
             } => {
                 let _ = reply.send(crate::handlers::record_blob_reference(
-                    &mut conn,
-                    project_id,
-                    &digest,
-                    size_bytes,
+                    &mut conn, project_id, &digest, size_bytes,
                 ));
             }
             DbCommand::RecordMutationIntent {
@@ -607,6 +608,7 @@ fn run_writer_loop(
                 expected_parent_revision,
                 blobs,
                 changes,
+                expected_generation,
                 reply,
             } => {
                 let _ = reply.send(crate::handlers::commit_linearized_batch(
@@ -615,6 +617,7 @@ fn run_writer_loop(
                     expected_parent_revision,
                     &blobs,
                     &changes,
+                    expected_generation,
                 ));
             }
             DbCommand::CreateBatchWithBaseline {

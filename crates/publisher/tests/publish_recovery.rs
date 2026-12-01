@@ -1,3 +1,4 @@
+#![allow(unused)]
 use content_store::{BlobStore, QuotaConfig, QuotaManager};
 use domain::{BatchId, ChangeType, ProjectId, WorkspaceId};
 use publisher::{
@@ -93,7 +94,9 @@ fn test_publish_clean_flow_and_conflict_detection() {
 
     // 2. Put replacement blob in blob store
     let new_content = b"version = 2\n";
-    let after_digest = blob_store.put_blob(proj_id, &enc_key, new_content).unwrap();
+    let after_digest = blob_store
+        .put_blob(proj_id, domain::BatchId::new_v7(), &enc_key, new_content)
+        .unwrap();
 
     let review_item = CanonicalReviewItem {
         original_path: PathBuf::from("config.toml"),
@@ -198,7 +201,12 @@ fn test_publish_fault_injection_and_recovery_ae4() {
             "f3403d15a5198083a216f916de15c1e2f3d2f976a169bfa5f67b54a32a6ecb05".to_string();
 
         let after_digest = blob_store
-            .put_blob(proj_id, &enc_key, b"updated data\n")
+            .put_blob(
+                proj_id,
+                domain::BatchId::new_v7(),
+                &enc_key,
+                b"updated data\n",
+            )
             .unwrap();
 
         let review_item = CanonicalReviewItem {
@@ -245,6 +253,19 @@ fn test_publish_fault_injection_and_recovery_ae4() {
         // File was replaced on disk before crash
         fs::write(&live_file, b"updated data\n").unwrap();
 
+        let sha256 = |b: &[u8]| {
+            use sha2::Digest;
+            let mut h = sha2::Sha256::new();
+            h.update(b);
+            hex::encode(h.finalize())
+        };
+        let evidence = publisher::TargetIdentityEvidence {
+            target_volume_id: None,
+            target_file_id: None,
+            observed_before_hash: Some(sha256(b"original data\n")),
+            intended_after_hash: Some(sha256(b"updated data\n")),
+            target_existed: Some(true),
+        };
         let j_id = publisher::PublishJournal::record_file_prepared(
             &db_conn,
             batch_id,
@@ -254,6 +275,7 @@ fn test_publish_fault_injection_and_recovery_ae4() {
             Some(after_digest.as_str()),
             Some(&backup_file),
             None,
+            &evidence,
         )
         .unwrap();
         publisher::PublishJournal::update_step(
@@ -294,6 +316,13 @@ fn test_publish_fault_injection_and_recovery_ae4() {
         let backup_file = scratch_dir.join("data2.txt.bak");
         fs::write(&backup_file, b"old data\n").unwrap();
 
+        let evidence2 = publisher::TargetIdentityEvidence {
+            target_volume_id: None,
+            target_file_id: None,
+            observed_before_hash: None,
+            intended_after_hash: None,
+            target_existed: Some(true),
+        };
         let j_id = publisher::PublishJournal::record_file_prepared(
             &db_conn,
             batch_id,
@@ -303,6 +332,7 @@ fn test_publish_fault_injection_and_recovery_ae4() {
             None,
             Some(&backup_file),
             None,
+            &evidence2,
         )
         .unwrap();
         publisher::PublishJournal::update_step(

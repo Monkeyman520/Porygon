@@ -50,3 +50,18 @@ getrandom = "0.2"
 libc = "0.2"
 unicode-width = "0.1"
 toml = "0.8"
+
+# Lint policy: deny warnings in CI; allow a small set of noisy style lints.
+# Correctness-oriented Clippy lints remain enabled.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "allow"
+
+[workspace.lints.clippy]
+collapsible_if = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+result_large_err = "allow"
+field_reassign_with_default = "allow"
+needless_borrow = "allow"
+redundant_closure = "allow"
+let_unit_value = "allow"

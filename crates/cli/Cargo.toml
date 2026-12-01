@@ -33,3 +33,7 @@ tempfile = "3.12"
 content-store = { path = "../content-store" }
 rusqlite.workspace = true
 git-engine = { path = "../git-engine" }
+
+[lints]
+workspace = true
+

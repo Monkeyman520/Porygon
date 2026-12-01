@@ -1,5 +1,6 @@
 use crate::coordinator::DaemonCoordinator;
 use crate::ipc::agent_dispatcher::AgentRpcDispatcher;
+use crate::ipc::auth::PeerIdentity;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -17,8 +18,6 @@ pub enum ListenerError {
 }
 
 /// Manages the OS listener lifecycle for the Agent IPC endpoint (Spec §20, §24).
-/// Binds Named Pipe (Windows) or Unix Domain Socket (Linux) and serves connections
-/// using AgentRpcDispatcher until shutdown is signaled.
 pub struct AgentEndpointListener {
     endpoint_path: String,
     running: Arc<AtomicBool>,
@@ -42,10 +41,8 @@ impl AgentEndpointListener {
         self.running.load(Ordering::SeqCst)
     }
 
-    /// Spawns the background listener accept loop connected to the DaemonCoordinator.
     pub fn start(&mut self, coordinator: Arc<DaemonCoordinator>) -> Result<(), ListenerError> {
         let endpoint_path = self.endpoint_path.clone();
-        let dispatcher = Arc::new(AgentRpcDispatcher::new(coordinator));
         let running = self.running.clone();
         running.store(true, Ordering::SeqCst);
 
@@ -72,6 +69,10 @@ impl AgentEndpointListener {
                 while running.load(Ordering::SeqCst) {
                     match server.accept() {
                         Ok(mut stream) => {
+                            let peer = stream.identity().clone();
+                            let dispatcher =
+                                AgentRpcDispatcher::new(coordinator.clone(), endpoint_path.clone())
+                                    .with_peer_identity(peer);
                             dispatcher.serve_connection(&mut stream);
                             stream.disconnect();
                         }
@@ -101,8 +102,10 @@ impl AgentEndpointListener {
 
                 while running.load(Ordering::SeqCst) {
                     match server.accept() {
-                        Ok((stream, _identity)) => {
-                            let d = dispatcher.clone();
+                        Ok((stream, identity)) => {
+                            let d =
+                                AgentRpcDispatcher::new(coordinator.clone(), endpoint_path.clone())
+                                    .with_peer_identity(identity);
                             thread::spawn(move || {
                                 d.serve_connection(stream);
                             });
@@ -113,6 +116,9 @@ impl AgentEndpointListener {
                     }
                 }
             }
+
+            let _ = &coordinator;
+            let _: Option<PeerIdentity> = None;
         });
 
         let init_res = init_rx
@@ -133,11 +139,9 @@ impl AgentEndpointListener {
         Ok(())
     }
 
-    /// Stops the listener and waits for the thread to exit.
     pub fn stop(&mut self) {
         self.running.store(false, Ordering::SeqCst);
         if let Some(h) = self.worker_thread.take() {
-            // Initiate a dummy connect to unblock any pending accept if necessary
             #[cfg(windows)]
             {
                 let _ = crate::ipc::endpoint_windows::connect_named_pipe(&self.endpoint_path);

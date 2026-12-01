@@ -28,10 +28,22 @@ serde_json.workspace = true
 uuid.workspace = true
 tempfile = "3.10"
 rusqlite.workspace = true
+sha2.workspace = true
+hex.workspace = true
+time.workspace = true
+thiserror.workspace = true
 
 [[test]]
 name = "cross_adapter"
 path = "../../tests/conformance/cross_adapter.rs"
+
+[[test]]
+name = "adapter_parity"
+path = "../../tests/conformance/adapter_parity.rs"
+
+[[test]]
+name = "render_security"
+path = "../../tests/conformance/render_security.rs"
 
 [[test]]
 name = "policy_enforcement"
@@ -46,9 +58,40 @@ name = "quota_exhaustion"
 path = "../../tests/fault-injection/quota_exhaustion.rs"
 
 [[test]]
+name = "fault_boundaries"
+path = "../../tests/fault-injection/boundaries.rs"
+
+[[test]]
+name = "spec26_storage_publish"
+path = "../../tests/fault-injection/spec26_storage_publish.rs"
+
+[[test]]
 name = "windows_ntfs_refs"
 path = "../../tests/platform-matrix/windows_ntfs_refs.rs"
 
 [[test]]
+name = "volume_fs_type"
+path = "../../tests/platform-matrix/volume_fs_type.rs"
+
+[[test]]
+name = "forced_reboot_matrix"
+path = "../../tests/platform-matrix/forced_reboot_matrix.rs"
+
+[[test]]
 name = "linux_ext4_btrfs"
 path = "../../tests/platform-matrix/linux_ext4_btrfs.rs"
+
+[[test]]
+name = "adversarial_git_extension_points"
+path = "../../tests/adversarial-fixtures/git_extension_points.rs"
+
+[[test]]
+name = "adversarial_path_escape_matrix"
+path = "../../tests/adversarial-fixtures/path_escape_matrix.rs"
+
+[[test]]
+name = "adversarial_path_journal_matrix"
+path = "../../tests/adversarial-fixtures/path_journal_matrix.rs"
+
+[lints]
+workspace = true

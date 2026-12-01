@@ -284,6 +284,15 @@ pub const MIGRATIONS: &[Migration] = &[
         );
         "#,
     },
+    Migration {
+        version: 9,
+        name: "publish_journal_identity_binding",
+        sql: "ALTER TABLE publish_journal ADD COLUMN target_volume_id TEXT; \
+              ALTER TABLE publish_journal ADD COLUMN target_file_id TEXT; \
+              ALTER TABLE publish_journal ADD COLUMN observed_before_hash TEXT; \
+              ALTER TABLE publish_journal ADD COLUMN intended_after_hash TEXT; \
+              ALTER TABLE publish_journal ADD COLUMN target_existed INTEGER;",
+    },
 ];
 
 pub fn compute_checksum(sql: &str) -> String {

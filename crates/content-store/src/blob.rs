@@ -19,6 +19,12 @@ pub enum BlobStoreError {
     NotFound(BlobDigest),
     #[error("Cross-project deduplication violation: {0}")]
     CrossProjectDeduplication(String),
+    #[error(
+        "Address collision: digest {0} already exists but authenticated plaintext does not match"
+    )]
+    AuthenticatedEqualityMismatch(String),
+    #[error("Finalized blob failed post-rename verification: {0}")]
+    FinalizeVerification(String),
 }
 
 /// Physical encrypted content store on local filesystem.
@@ -46,13 +52,11 @@ impl BlobStore {
         self.root_dir.join("blobs").join(project_id.to_string())
     }
 
-    /// Two-phase cross-store write with quota reservation and transactional rollback (KTD4, Spec §16.3, §19):
-    /// 1. Check deduplication first to avoid dangling uncommitted reservations.
-    /// 2. If new blob, transactionally reserve quota under owning batch.
-    /// 3. Write encrypted bytes to temporary file, flush & fsync.
-    /// 4. Atomic rename to finalized digest path and fsync parent directory.
-    /// 5. On any I/O error, release the reservation immediately to prevent quota leak.
-    /// 6. On success, commit reservation to used bytes.
+    /// Two-phase cross-store write with quota reservation under the owning batch (KTD4, §16.2–16.3, §19).
+    ///
+    /// Deduplication requires authenticated equality: an existing address is reused only after
+    /// decrypting the stored envelope and comparing plaintext bytes. A collision that does not
+    /// authenticate to the same plaintext fails closed and never overwrites.
     pub fn put_blob_with_reservation(
         &self,
         project_id: ProjectId,
@@ -70,7 +74,7 @@ impl BlobStore {
 
         let final_path = proj_dir.join(format!("{}.blob", digest.as_str()));
 
-        // Step 1: Check project-local deduplication BEFORE reserving quota
+        // Step 1: Project-local dedup with authenticated equality (Spec §16.2)
         if final_path.exists() {
             let existing_bytes = fs::read(&final_path)?;
             let existing_envelope = EncryptedEnvelope::from_bytes(&existing_bytes)?;
@@ -79,14 +83,21 @@ impl BlobStore {
                     digest.to_string(),
                 ));
             }
-            // Dedup hit: no new disk bytes consumed, no quota reserved
+            let existing_plain = existing_envelope
+                .decrypt(key)
+                .map_err(|_| BlobStoreError::AuthenticatedEqualityMismatch(digest.to_string()))?;
+            if existing_plain != plaintext {
+                return Err(BlobStoreError::AuthenticatedEqualityMismatch(
+                    digest.to_string(),
+                ));
+            }
+            // Dedup hit: authenticated equal content; no new disk bytes, no quota reserved
             return Ok((digest, false));
         }
 
-        // Step 2: Reserve quota under owning batch (rejects if crossing 95% hard limit)
+        // Step 2: Reserve quota under the owning batch (hard limit rejects atomically)
         let warning = self.quota_manager.reserve(owning_batch, blob_size)?;
 
-        // Closure to handle write operations with automatic quota rollback on failure
         let write_res = (|| -> Result<(), BlobStoreError> {
             let tmp_file_path = self
                 .root_dir
@@ -106,32 +117,49 @@ impl BlobStore {
                 let _ = dir.sync_all();
             }
 
+            // Post-rename verification (Spec §16.3): re-read finalized envelope before success.
+            let verify_bytes = fs::read(&final_path)?;
+            let verified = EncryptedEnvelope::from_bytes(&verify_bytes)?;
+            if verified.associated_data.blob_digest != digest
+                || verified.associated_data.project_id != project_id
+            {
+                return Err(BlobStoreError::FinalizeVerification(format!(
+                    "digest/project mismatch after finalize for {digest}"
+                )));
+            }
+            let _ = verified.decrypt(key).map_err(|_| {
+                BlobStoreError::FinalizeVerification(format!(
+                    "authenticated decrypt failed after finalize for {digest}"
+                ))
+            })?;
+
             Ok(())
         })();
 
         match write_res {
             Ok(()) => {
-                // Step 6: Success -> commit reservation to actual usage
-                self.quota_manager.commit_reservation(blob_size);
+                self.quota_manager
+                    .commit_reservation(owning_batch, blob_size);
                 Ok((digest, warning))
             }
             Err(e) => {
-                // Step 5: Failure -> roll back quota reservation immediately
-                self.quota_manager.release_reservation(blob_size);
+                self.quota_manager
+                    .release_reservation(owning_batch, blob_size);
                 Err(e)
             }
         }
     }
 
-    /// Convenience helper for standalone writes using an ephemeral batch ID.
+    /// Writes a blob charged to an explicit owning batch (Spec §19: never an ephemeral batch).
     pub fn put_blob(
         &self,
         project_id: ProjectId,
+        owning_batch: BatchId,
         key: &[u8],
         plaintext: &[u8],
     ) -> Result<BlobDigest, BlobStoreError> {
-        let batch_id = BatchId::new_v7();
-        let (digest, _) = self.put_blob_with_reservation(project_id, batch_id, key, plaintext)?;
+        let (digest, _) =
+            self.put_blob_with_reservation(project_id, owning_batch, key, plaintext)?;
         Ok(digest)
     }
 

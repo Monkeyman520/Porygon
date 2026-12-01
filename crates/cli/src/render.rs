@@ -17,18 +17,48 @@ pub fn escape_terminal_string(input: &str) -> String {
 
     while let Some(c) = chars.next() {
         match c {
-            // ANSI escape sequence \x1b[... or \x1b]...
+            // ANSI / OSC: escape ESC and skip the rest of the sequence payload
+            // (including OSC 52 clipboard commands) so it cannot execute in a terminal.
             '\x1b' => {
                 out.push_str("\\x1b");
-                if let Some(&next) = chars.peek() {
-                    if next == '[' || next == ']' {
-                        out.push(next);
+                match chars.peek() {
+                    Some('[') => {
+                        // CSI: consume until final byte 0x40–0x7E
+                        out.push('[');
                         chars.next();
+                        for ch in chars.by_ref() {
+                            if ('\u{0040}'..='\u{007e}').contains(&ch) {
+                                break;
+                            }
+                            out.push('?'); // neutralize payload
+                        }
                     }
+                    Some(']') => {
+                        // OSC: consume until BEL or ST (ESC \)
+                        out.push(']');
+                        chars.next();
+                        while let Some(ch) = chars.next() {
+                            if ch == '\x07' {
+                                break;
+                            }
+                            if ch == '\x1b' {
+                                if chars.peek() == Some(&'\\') {
+                                    chars.next();
+                                }
+                                break;
+                            }
+                            out.push('?');
+                        }
+                    }
+                    _ => {}
                 }
             }
             // Bidirectional override characters
             '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+                out.push_str(&format!("\\u{{{:04x}}}", c as u32));
+            }
+            // Zero-width
+            '\u{200b}'..='\u{200d}' | '\u{feff}' => {
                 out.push_str(&format!("\\u{{{:04x}}}", c as u32));
             }
             // Other control characters (except normal newline/tab)

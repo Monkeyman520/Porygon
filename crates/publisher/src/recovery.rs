@@ -1,5 +1,5 @@
 use crate::journal::{FilePublishStep, JournalError, PublishJournal};
-use crate::platform::atomic_replace_file;
+use crate::platform::{atomic_replace_file, observe_target_identity};
 use domain::{BatchId, BatchState};
 use rusqlite::Connection;
 use state_store::StateStoreWriter;
@@ -7,6 +7,61 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
+
+/// Returns true when the live target still matches journaled evidence (Spec §17).
+/// Unknown/missing evidence fails open to conflict (manual recovery), not silent overwrite.
+fn observed_state_matches_journal(
+    target_path: &Path,
+    record: &crate::journal::FilePublishRecord,
+) -> bool {
+    let observed = match observe_target_identity(target_path) {
+        Ok(o) => o,
+        Err(_) => return false,
+    };
+
+    let ev = &record.evidence;
+
+    // Existence must match what was journaled when evidence is present.
+    if let Some(existed) = ev.target_existed {
+        if observed.existed != existed {
+            return false;
+        }
+    }
+
+    // If we journaled a post-replacement hash (intended after) and the file exists,
+    // it should match — the replacement already applied.
+    if let (Some(intended), Some(actual)) = (&ev.intended_after_hash, &observed.content_hash) {
+        if actual != intended {
+            // May still be preimage if replacement failed mid-way; allow if preimage matches.
+            if let Some(pre) = &ev.observed_before_hash {
+                return actual == pre;
+            }
+            return false;
+        }
+    } else if let (Some(pre), Some(actual)) = (&ev.observed_before_hash, &observed.content_hash) {
+        // Replacement not yet visible: live content must still be the journaled preimage.
+        if actual != pre {
+            return false;
+        }
+    }
+
+    // File ID mismatch (when both known) means the path now points at a different object.
+    if let (Some(jid), Some(oid)) = (&ev.target_file_id, &observed.file_id) {
+        if jid != oid {
+            // Content may still match if file was recreated with same bytes; prefer content match.
+            if let (Some(intended), Some(actual)) =
+                (&ev.intended_after_hash, &observed.content_hash)
+            {
+                if actual == intended {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    true
+}
 
 #[derive(Debug, Error)]
 pub enum RecoveryError {
@@ -72,15 +127,35 @@ impl PublishRecoveryCoordinator {
                 PublishJournal::record_barrier(db_conn, batch_id, "ROLLBACK_DECIDED")?;
 
                 for record in files {
-                    let target_path = self.workspace_root.join(&record.relative_path);
+                    // Authorization by opened object, not raw path join (Spec §9.2, §17).
+                    let target_path = match platform_fs::resolve_confined_path(
+                        &self.workspace_root,
+                        &record.relative_path,
+                    ) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            return Err(RecoveryError::Platform(
+                                crate::platform::PlatformError::ReplacementFailed(format!(
+                                    "confinement failed for '{}': {e}",
+                                    record.relative_path.display()
+                                )),
+                            ));
+                        }
+                    };
 
                     if record.step == FilePublishStep::Replaced {
+                        // Spec §17: recovery may write only when observed state matches journaled state.
+                        if !observed_state_matches_journal(&target_path, &record) {
+                            PublishJournal::record_barrier(db_conn, batch_id, "RECOVERY_REQUIRED")?;
+                            self.state_store
+                                .update_batch_state(batch_id, BatchState::RecoveryRequired)?;
+                            return Ok("MANUAL_RECOVERY_REQUIRED".to_string());
+                        }
+
                         if let Some(ref backup) = record.backup_path {
                             if backup.exists() {
-                                // Restore original preimage from backup
                                 let _ = atomic_replace_file(&target_path, backup, None);
                             } else {
-                                // Created file without prior backup: remove created file
                                 let _ = fs::remove_file(&target_path);
                             }
                         }

@@ -2,7 +2,6 @@ use content_store::{BlobStore, QuotaConfig, QuotaManager};
 use domain::{BatchId, BatchState, OperationId, ProjectId, WorkspaceId};
 use state_store::StateStoreWriter;
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::TempDir;
 use text_policy::TextPolicyEngine;
@@ -107,8 +106,15 @@ fn test_write_action_text_policy_integration_and_decision_source() {
     assert_eq!(file_resp.content, b"hello\r\nworld\r\n");
 
     // Verify format_decision_source in SQLite change_blobs via typed reader snapshot
-    let snap = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
-    assert_eq!(snap.change_blobs[0].format_decision_source.as_deref(), Some("editorconfig"));
+    let snap = state_writer
+        .reader()
+        .get_batch_vfs_snapshot(batch_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        snap.change_blobs[0].format_decision_source.as_deref(),
+        Some("editorconfig")
+    );
 
     // 2. Patch file: verify patch also records policy attribution and preserves formatting
     let op2 = OperationId::new_v7();
@@ -146,6 +152,13 @@ fn test_write_action_text_policy_integration_and_decision_source() {
         .unwrap();
     assert_eq!(patched_resp.content, b"hello\r\nporygon\r\n");
 
-    let snap2 = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
-    assert_eq!(snap2.change_blobs[1].format_decision_source.as_deref(), Some("editorconfig"));
+    let snap2 = state_writer
+        .reader()
+        .get_batch_vfs_snapshot(batch_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        snap2.change_blobs[1].format_decision_source.as_deref(),
+        Some("editorconfig")
+    );
 }

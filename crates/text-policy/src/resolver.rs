@@ -104,7 +104,11 @@ impl TextPolicyEngine {
         &self,
         relative_path: &Path,
     ) -> Result<(), crate::validator::ConflictValidationError> {
-        crate::validator::validate_path_conflict(&self.ec_resolver, &self.git_resolver, relative_path)
+        crate::validator::validate_path_conflict(
+            &self.ec_resolver,
+            &self.git_resolver,
+            relative_path,
+        )
     }
 
     /// Validates all paths in a batch manifest to ensure no unresolvable conflicts exist before sealing.
@@ -159,60 +163,59 @@ impl TextPolicyEngine {
         }
 
         // 3. If EditorConfig does not set EOL, use Git path `eol` -> `core.autocrlf` -> `core.eol`.
-        if target_eol.is_none() {
-            if let Some(ref geol) = git_attrs.eol {
-                target_eol = match geol.to_lowercase().as_str() {
-                    "lf" => Some(TargetEol::Lf),
-                    "crlf" => Some(TargetEol::Crlf),
-                    _ => None,
-                };
-                if target_eol.is_some() {
-                    eol_source = EolDecisionSource::GitAttributesEol;
-                }
+        if target_eol.is_none()
+            && let Some(ref geol) = git_attrs.eol
+        {
+            target_eol = match geol.to_lowercase().as_str() {
+                "lf" => Some(TargetEol::Lf),
+                "crlf" => Some(TargetEol::Crlf),
+                _ => None,
+            };
+            if target_eol.is_some() {
+                eol_source = EolDecisionSource::GitAttributesEol;
             }
         }
 
-        if target_eol.is_none() {
-            if let Some(ref autocrlf) = git_attrs.core_autocrlf {
-                target_eol = match autocrlf.to_lowercase().as_str() {
-                    "true" => Some(TargetEol::Crlf),
-                    "input" => Some(TargetEol::Lf),
-                    _ => None,
-                };
-                if target_eol.is_some() {
-                    eol_source = EolDecisionSource::GitCoreAutoCrlf;
-                }
+        if target_eol.is_none()
+            && let Some(ref autocrlf) = git_attrs.core_autocrlf
+        {
+            target_eol = match autocrlf.to_lowercase().as_str() {
+                "true" => Some(TargetEol::Crlf),
+                "input" => Some(TargetEol::Lf),
+                _ => None,
+            };
+            if target_eol.is_some() {
+                eol_source = EolDecisionSource::GitCoreAutoCrlf;
             }
         }
 
-        if target_eol.is_none() {
-            if let Some(ref ceol) = git_attrs.core_eol {
-                target_eol = match ceol.to_lowercase().as_str() {
-                    "lf" => Some(TargetEol::Lf),
-                    "crlf" => Some(TargetEol::Crlf),
-                    "native" => {
-                        if cfg!(windows) {
-                            Some(TargetEol::Crlf)
-                        } else {
-                            Some(TargetEol::Lf)
-                        }
+        if target_eol.is_none()
+            && let Some(ref ceol) = git_attrs.core_eol
+        {
+            target_eol = match ceol.to_lowercase().as_str() {
+                "lf" => Some(TargetEol::Lf),
+                "crlf" => Some(TargetEol::Crlf),
+                "native" => {
+                    if cfg!(windows) {
+                        Some(TargetEol::Crlf)
+                    } else {
+                        Some(TargetEol::Lf)
                     }
-                    _ => None,
-                };
-                if target_eol.is_some() {
-                    eol_source = EolDecisionSource::GitCoreEol;
                 }
+                _ => None,
+            };
+            if target_eol.is_some() {
+                eol_source = EolDecisionSource::GitCoreEol;
             }
         }
 
         // 4. If neither system resolves an EOL, an existing file keeps its current format.
         if target_eol.is_none()
             && let Some(existing) = existing_content
+            && let Some(existing_eol) = detect_predominant_eol(existing)
         {
-            if let Some(existing_eol) = detect_predominant_eol(existing) {
-                target_eol = Some(existing_eol);
-                eol_source = EolDecisionSource::PreservedExisting;
-            }
+            target_eol = Some(existing_eol);
+            eol_source = EolDecisionSource::PreservedExisting;
         }
 
         // 5. New text files default to UTF-8 without BOM and LF.

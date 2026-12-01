@@ -30,3 +30,7 @@ libc.workspace = true
 [dev-dependencies]
 rusqlite.workspace = true
 tempfile = "3.12"
+
+[lints]
+workspace = true
+

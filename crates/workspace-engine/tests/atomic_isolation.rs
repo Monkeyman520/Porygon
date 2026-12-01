@@ -5,8 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
 use workspace_engine::{
-    BatchHeadCommitter, BatchVfs, ReadFileRequest, ShadowWorkspace, VersionToken, VfsError,
-    WriteAction, WriteFileItem,
+    BatchHeadCommitter, BatchVfs, VersionToken, VfsError, WriteAction, WriteFileItem,
 };
 
 fn setup_env() -> (
@@ -63,7 +62,9 @@ fn test_stale_token_preserves_batch_head_and_no_partial_advance() {
     let (_tmp, state_writer, blob_store, enc_key, proj_id, ws_id, batch_id) = setup_env();
 
     let c1 = b"initial f1\n";
-    let d1 = blob_store.put_blob(proj_id, &enc_key, c1).unwrap();
+    let d1 = blob_store
+        .put_blob(proj_id, domain::BatchId::new_v7(), &enc_key, c1)
+        .unwrap();
     state_writer
         .record_blob_reference(proj_id, &d1, c1.len() as u64)
         .unwrap();
@@ -165,7 +166,9 @@ fn test_symlink_and_mode_change_lifecycle() {
     let (_tmp, state_writer, blob_store, enc_key, proj_id, ws_id, batch_id) = setup_env();
 
     let c1 = b"executable script\n";
-    let d1 = blob_store.put_blob(proj_id, &enc_key, c1).unwrap();
+    let d1 = blob_store
+        .put_blob(proj_id, domain::BatchId::new_v7(), &enc_key, c1)
+        .unwrap();
     state_writer
         .record_blob_reference(proj_id, &d1, c1.len() as u64)
         .unwrap();
@@ -250,10 +253,7 @@ fn test_symlink_and_mode_change_lifecycle() {
         .unwrap();
     let sym_entry = vfs.get_file(std::path::Path::new("script.sh")).unwrap();
     assert!(sym_entry.is_symlink());
-    assert_eq!(
-        sym_entry.symlink_target(),
-        Some("target/bin/script")
-    );
+    assert_eq!(sym_entry.symlink_target(), Some("target/bin/script"));
 
     // Read symlink target bytes from blob store directly
     let target_bytes = blob_store
@@ -267,10 +267,7 @@ fn test_symlink_and_mode_change_lifecycle() {
         .get_file(std::path::Path::new("script.sh"))
         .unwrap();
     assert!(reloaded_entry.is_symlink());
-    assert_eq!(
-        reloaded_entry.symlink_target(),
-        Some("target/bin/script")
-    );
+    assert_eq!(reloaded_entry.symlink_target(), Some("target/bin/script"));
 }
 
 #[test]
@@ -339,7 +336,7 @@ fn test_multi_file_patch_crash_isolation_ae10() {
         return;
     }
 
-    let (tmp, state_writer, blob_store, _enc_key, proj_id, ws_id, batch_id) = setup_env();
+    let (tmp, state_writer, _blob_store, _enc_key, proj_id, ws_id, batch_id) = setup_env();
     state_writer
         .create_batch(batch_id, ws_id, proj_id, None)
         .unwrap();

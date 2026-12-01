@@ -1,3 +1,4 @@
+#![allow(unused)]
 use content_store::{BlobStore, QuotaConfig, QuotaManager};
 use domain::{BatchId, BatchState, OperationId, ProjectId, WorkspaceId};
 use monty_adapter::{
@@ -56,7 +57,9 @@ fn setup_monty_fixture() -> (
 
     // Setup initial baseline file in batch VFS
     let c1 = b"original file content\n";
-    let d1 = blob_store.put_blob(proj_id, &enc_key, c1).unwrap();
+    let d1 = blob_store
+        .put_blob(proj_id, domain::BatchId::new_v7(), &enc_key, c1)
+        .unwrap();
     state_writer
         .record_blob_reference(proj_id, &d1, c1.len() as u64)
         .unwrap();
@@ -145,7 +148,11 @@ fn test_host_call_replay_without_duplicate_mutation_ae7() {
     assert_eq!(vfs.current_head_sequence(), 1);
 
     // Verify exactly 1 ChangeBlob exists in state store via typed snapshot
-    let snap = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
+    let snap = state_writer
+        .reader()
+        .get_batch_vfs_snapshot(batch_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(snap.change_blobs.len(), 1);
 
     // SIMULATE WORKER CRASH & RESTART (AE7):
@@ -165,9 +172,14 @@ fn test_host_call_replay_without_duplicate_mutation_ae7() {
     assert_eq!(resp1, resp_replay);
 
     // Crucial check: NO duplicate mutation occurred! ChangeBlob count is STILL 1 and head_sequence is STILL 1
-    let snap_after = state_writer.reader().get_batch_vfs_snapshot(batch_id).unwrap().unwrap();
+    let snap_after = state_writer
+        .reader()
+        .get_batch_vfs_snapshot(batch_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        snap_after.change_blobs.len(), 1,
+        snap_after.change_blobs.len(),
+        1,
         "Host call replay must not duplicate mutations!"
     );
     assert_eq!(vfs.current_head_sequence(), 1);

@@ -23,7 +23,9 @@ fn test_encrypted_blob_put_and_get_roundtrip() {
     let key = b"my-super-secret-key-32bytes-len";
     let original_data = b"Hello, confidential world!";
 
-    let digest = store.put_blob(proj_id, key, original_data).unwrap();
+    let digest = store
+        .put_blob(proj_id, domain::BatchId::new_v7(), key, original_data)
+        .unwrap();
     let decrypted = store.get_blob(proj_id, key, &digest).unwrap();
 
     assert_eq!(decrypted, original_data);
@@ -45,7 +47,9 @@ fn test_hmac_sha256_and_random_nonce_duplicate_plaintext() {
     let data = b"identical repeated content";
 
     // First write
-    let digest1 = store.put_blob(proj_id, key, data).unwrap();
+    let digest1 = store
+        .put_blob(proj_id, domain::BatchId::new_v7(), key, data)
+        .unwrap();
     let (env1, digest_raw1) =
         content_store::EncryptedEnvelope::encrypt(key, proj_id, data, "test").unwrap();
     let (env2, digest_raw2) =
@@ -74,18 +78,24 @@ fn test_project_local_deduplication_and_quota_accounting() {
     let data = b"identical content";
 
     let (u_before, r_before) = quota_manager.current_usage();
-    let digest1 = store.put_blob(proj1, key1, data).unwrap();
+    let digest1 = store
+        .put_blob(proj1, domain::BatchId::new_v7(), key1, data)
+        .unwrap();
     let (u_after_put, r_after_put) = quota_manager.current_usage();
 
     assert!(u_after_put > u_before);
     assert_eq!(r_after_put, r_before);
 
-    let digest1_again = store.put_blob(proj1, key1, data).unwrap();
+    let digest1_again = store
+        .put_blob(proj1, domain::BatchId::new_v7(), key1, data)
+        .unwrap();
     assert_eq!(digest1, digest1_again);
     let (u_after_dedup, _) = quota_manager.current_usage();
     assert_eq!(u_after_put, u_after_dedup);
 
-    let digest2 = store.put_blob(proj2, key2, data).unwrap();
+    let digest2 = store
+        .put_blob(proj2, domain::BatchId::new_v7(), key2, data)
+        .unwrap();
     assert_ne!(digest1, digest2);
 }
 

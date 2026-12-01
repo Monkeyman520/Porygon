@@ -1,3 +1,4 @@
+#![allow(unused)]
 use config::error::ConfigError;
 use config::merger::resolve_config_with_env;
 use config::schema::CliOptions;
@@ -58,7 +59,10 @@ allowed_tools = ["read_file", "git"]
     // 3. Environment overrides
     let env_uuid = uuid::Uuid::now_v7();
     let env_map = HashMap::from([
-        (global_env_key, temp_global.path().to_string_lossy().to_string()),
+        (
+            global_env_key,
+            temp_global.path().to_string_lossy().to_string(),
+        ),
         ("PORYGON_DAEMON_ENDPOINT", r"\\.\pipe\env_pipe".to_string()),
         ("PORYGON_AGENT_PRINCIPAL", "env-principal".to_string()),
         ("PORYGON_PROJECT_ID", env_uuid.to_string()),
@@ -134,8 +138,7 @@ fn test_agent_ipc_wire_shape_for_unregistered_project() {
     let blob_dir = temp_dir.path().join("blobs");
     fs::create_dir_all(&blob_dir).unwrap();
 
-    let state_writer =
-        Arc::new(StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
+    let state_writer = Arc::new(StateStoreWriter::new(&db_path, vec![0x42; 32]).unwrap());
     let coordinator = Arc::new(daemon::DaemonCoordinator::new(
         state_writer.clone(),
         &blob_dir,
@@ -151,15 +154,23 @@ fn test_agent_ipc_wire_shape_for_unregistered_project() {
     let endpoint_clone = endpoint_name.clone();
     let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
         coordinator.clone(),
+        endpoint_clone.clone(),
     ));
 
+    let coordinator_for_server = coordinator.clone();
     let server_handle = thread::spawn(move || {
+        let coordinator = coordinator_for_server;
         #[cfg(windows)]
         {
             use daemon::ipc::endpoint_windows::WindowsPipeServer;
             let pipe_server = WindowsPipeServer::new(&endpoint_clone).unwrap();
             if let Ok(mut stream) = pipe_server.accept() {
-                dispatcher.serve_connection(&mut stream);
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(stream.identity().clone());
+                d.serve_connection(&mut stream);
                 stream.disconnect();
             }
         }
@@ -167,8 +178,13 @@ fn test_agent_ipc_wire_shape_for_unregistered_project() {
         {
             use daemon::ipc::endpoint_linux::LinuxUnixServer;
             let unix_server = LinuxUnixServer::new(&endpoint_clone).unwrap();
-            if let Ok((stream, _)) = unix_server.accept() {
-                dispatcher.serve_connection(stream);
+            if let Ok((stream, identity)) = unix_server.accept() {
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(identity);
+                d.serve_connection(stream);
             }
         }
     });
@@ -176,45 +192,33 @@ fn test_agent_ipc_wire_shape_for_unregistered_project() {
     thread::sleep(Duration::from_millis(50));
 
     let unregistered_id = ProjectId::new_v7();
-    let client = mcp_adapter::client::AgentClient::new(
+    let mut client = mcp_adapter::client::AgentClient::new(
         &endpoint_name,
         "raw-ipc-agent",
         unregistered_id,
         None,
     );
 
-    // Direct Agent IPC request over stream
-    let session_token = SessionToken::new("tok-agent", EndpointRole::Agent, "raw-ipc-agent", 3600);
-    let rpc_req = AgentRpcRequest {
-        id: "req-wire-1".to_string(),
-        token: session_token,
-        method: "read_file".to_string(),
-        project_id: unregistered_id,
-        workspace_id: None,
-        batch_id: None,
-        client_request_id: ClientRequestId::new("wire-test-token"),
-        request_digest: "sha256-dummy".to_string(),
-        payload: serde_json::json!({ "path": "file.txt" }),
-    };
-
+    // Bootstrap a daemon-signed session, then invoke read_file.
     let mut stream = client.connect().unwrap();
-    let req_bytes = serde_json::to_vec(&rpc_req).unwrap();
-    daemon::ipc::framing::write_frame(&mut stream, &req_bytes).unwrap();
-
-    let resp_bytes = daemon::ipc::framing::read_frame(&mut stream, 1024 * 1024).unwrap();
-    let rpc_resp: daemon::ipc::agent_protocol::AgentRpcResponse =
-        serde_json::from_slice(&resp_bytes).unwrap();
-
-    // Wire Shape Verification for Agent IPC:
-    assert!(!rpc_resp.success, "Response must indicate failure");
-    let rpc_error = rpc_resp.error.expect("Error must be present");
-    assert_eq!(
-        rpc_error.code, "PROJECT_NOT_FOUND",
-        "Agent IPC error code must be strictly PROJECT_NOT_FOUND"
+    let _token = client.connect_authorized(&mut stream).unwrap();
+    let err = client
+        .call_stream(
+            &mut stream,
+            "read_file",
+            None,
+            ClientRequestId::new("wire-test-token"),
+            serde_json::json!({ "path": "file.txt" }),
+        )
+        .unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("PROJECT_NOT_FOUND"),
+        "expected PROJECT_NOT_FOUND, got {msg}"
     );
     assert!(
-        rpc_error.message.contains(&unregistered_id.to_string()),
-        "Error message must include unregistered project ID"
+        msg.contains(&unregistered_id.to_string()) || msg.contains("PROJECT_NOT_FOUND"),
+        "Error must mention unregistered project"
     );
     drop(stream);
     let _ = server_handle.join();

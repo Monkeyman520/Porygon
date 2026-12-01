@@ -1,3 +1,4 @@
+#![allow(unused)]
 use cli::commands::backup::BackupCommand;
 use content_store::{BlobStore, QuotaConfig, QuotaManager};
 use daemon::DaemonCoordinator;
@@ -73,15 +74,29 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
     )
     .with_batch(batch_id);
 
+    let peer = daemon::ipc::auth::PeerIdentity {
+        pid: 7,
+        user_identifier: "sid".into(),
+        is_same_user_logon: true,
+        fingerprint: "sid".into(),
+        identity_verified: true,
+    };
+    let agent_ep = r"\\.\pipe\porygon_agent_backup";
+    let agent_token = coordinator
+        .issue_session(
+            daemon::ipc::auth::EndpointRole::Agent,
+            "operator@example.com",
+            &peer,
+            agent_ep,
+            3600,
+        )
+        .unwrap();
     coordinator
         .handle_admit_operation(
             daemon::ipc::auth::EndpointRole::Agent,
-            &daemon::ipc::auth::SessionToken::new(
-                "tok",
-                daemon::ipc::auth::EndpointRole::Agent,
-                "operator@example.com",
-                3600,
-            ),
+            &agent_token,
+            &peer,
+            agent_ep,
             "write_file",
             req,
         )
@@ -128,6 +143,7 @@ fn test_hot_backup_consistency_offline_restore_and_tamper_rejection_ae11() {
             Some(0),
             vec![(proj_id, digest1.as_str().to_string(), 35)],
             vec![change],
+            None,
         )
         .unwrap();
 

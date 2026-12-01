@@ -12,12 +12,11 @@ pub fn validate_and_parse_project_config(
     raw_content: &str,
     path: &Path,
 ) -> Result<ProjectConfig, ConfigError> {
-    let value: toml::Value = toml::from_str(raw_content).map_err(|source| {
-        ConfigError::TomlParse {
+    let value: toml::Value =
+        toml::from_str(raw_content).map_err(|source| ConfigError::TomlParse {
             path: path.to_path_buf(),
-            source,
-        }
-    })?;
+            source: Box::new(source),
+        })?;
 
     if let toml::Value::Table(table) = &value {
         for key in table.keys() {
@@ -32,12 +31,11 @@ pub fn validate_and_parse_project_config(
         }
     }
 
-    let config: ProjectConfig = toml::from_str(raw_content).map_err(|source| {
-        ConfigError::SecurityViolation {
+    let config: ProjectConfig =
+        toml::from_str(raw_content).map_err(|source| ConfigError::SecurityViolation {
             path: path.to_path_buf(),
             detail: source.to_string(),
-        }
-    })?;
+        })?;
 
     Ok(config)
 }
@@ -49,6 +47,6 @@ pub fn parse_global_config(
 ) -> Result<crate::schema::GlobalConfig, ConfigError> {
     toml::from_str(raw_content).map_err(|source| ConfigError::TomlParse {
         path: path.to_path_buf(),
-        source,
+        source: Box::new(source),
     })
 }

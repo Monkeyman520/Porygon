@@ -45,7 +45,6 @@ impl ControlEndpointListener {
         coordinator: Arc<DaemonCoordinator>,
     ) -> Result<(), ControlListenerError> {
         let endpoint_path = self.endpoint_path.clone();
-        let dispatcher = Arc::new(ControlRpcDispatcher::new(coordinator));
         let running = self.running.clone();
         running.store(true, Ordering::SeqCst);
 
@@ -73,6 +72,12 @@ impl ControlEndpointListener {
                 while running.load(Ordering::SeqCst) {
                     match server.accept() {
                         Ok(mut stream) => {
+                            let peer = stream.identity().clone();
+                            let dispatcher = ControlRpcDispatcher::new(
+                                coordinator.clone(),
+                                endpoint_path.clone(),
+                            )
+                            .with_peer_identity(peer);
                             dispatcher.serve_connection(&mut stream);
                             stream.disconnect();
                         }
@@ -102,8 +107,12 @@ impl ControlEndpointListener {
 
                 while running.load(Ordering::SeqCst) {
                     match server.accept() {
-                        Ok((stream, _identity)) => {
-                            let d = dispatcher.clone();
+                        Ok((stream, identity)) => {
+                            let d = ControlRpcDispatcher::new(
+                                coordinator.clone(),
+                                endpoint_path.clone(),
+                            )
+                            .with_peer_identity(identity);
                             thread::spawn(move || {
                                 d.serve_connection(stream);
                             });
@@ -114,6 +123,8 @@ impl ControlEndpointListener {
                     }
                 }
             }
+
+            let _ = &coordinator;
         });
 
         let init_res = init_rx

@@ -30,6 +30,74 @@ impl Default for ConstrainedGitRunner {
     }
 }
 
+/// Locks down every Git config key that can launch an external process (Spec §13.1).
+/// Executable configuration is overridden item-by-item; EOL-related settings are left alone.
+fn apply_security_lockdown(cmd: &mut Command) {
+    let dev_null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+    cmd.arg("--no-pager");
+    // Hooks / fsmonitor / includes
+    cmd.arg("-c").arg(format!("core.hooksPath={dev_null}"));
+    cmd.arg("-c").arg("core.fsmonitor=false");
+    cmd.arg("-c").arg("include.enabled=false");
+    // Diff / text conversion / merge drivers
+    cmd.arg("-c").arg("diff.external=");
+    cmd.arg("-c").arg("diff.astextplain.textconv=");
+    cmd.arg("-c").arg("interactive.diffFilter=");
+    cmd.arg("-c").arg("merge.tool=");
+    cmd.arg("-c").arg("merge.driver=");
+    // Editors / pagers / sequences
+    cmd.arg("-c").arg("core.editor=");
+    cmd.arg("-c").arg("core.pager=cat");
+    cmd.arg("-c").arg("sequence.editor=");
+    cmd.arg("-c").arg("tag.editor=");
+    // Credentials / signing / LFS / submodules
+    cmd.arg("-c").arg("credential.helper=");
+    cmd.arg("-c").arg("gpg.program=");
+    cmd.arg("-c").arg("gpg.format=openpgp");
+    cmd.arg("-c").arg("gpg.ssh.program=");
+    cmd.arg("-c").arg("commit.gpgsign=false");
+    cmd.arg("-c").arg("tag.gpgsign=false");
+    cmd.arg("-c").arg("lfs.url=");
+    cmd.arg("-c").arg("submodule.recurse=false");
+    // Clean/smudge/process filters: disable process filter and empty common drivers.
+    cmd.arg("-c").arg("filter.lfs.smudge=");
+    cmd.arg("-c").arg("filter.lfs.clean=");
+    cmd.arg("-c").arg("filter.lfs.process=");
+    cmd.arg("-c").arg("filter.lfs.required=false");
+    // Neutralize system/global attributes file expansion.
+    cmd.arg("-c").arg(format!("core.attributesfile={dev_null}"));
+}
+
+/// True if a -c config key/value pair attempts to re-enable an executable extension point.
+fn is_forbidden_config_override(val: &str) -> bool {
+    let v = val.to_ascii_lowercase();
+    const FORBIDDEN: &[&str] = &[
+        "hookspath",
+        "fsmonitor",
+        "diff.external",
+        "diff.astextplain",
+        "interactivedifffilter",
+        "credential.helper",
+        "core.editor",
+        "core.pager",
+        "sequence.editor",
+        "tag.editor",
+        "filter.",
+        "merge.tool",
+        "merge.driver",
+        "gpg.",
+        "commit.gpgsign",
+        "tag.gpgsign",
+        "lfs.",
+        "submodule.",
+        "textconv",
+        "attributesfile",
+        "pager.",
+    ];
+    FORBIDDEN.iter().any(|k| v.contains(k))
+}
+
 impl ConstrainedGitRunner {
     pub fn new(git_bin: impl Into<PathBuf>) -> Self {
         Self {
@@ -43,8 +111,6 @@ impl ConstrainedGitRunner {
     /// - Validates option-value pairs to prevent separate `-c` `key=val` or `--config-env` overrides.
     /// - Rejects all attempts to loosen hooks, filters, diffs, or credentials.
     pub fn run_git(&self, repo_dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
-        let dev_null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-
         // Validate caller args (inspect both standalone and paired arguments)
         let mut iter = args.iter().peekable();
         while let Some(&arg) = iter.next() {
@@ -65,70 +131,13 @@ impl ConstrainedGitRunner {
             };
 
             if let Some(val) = config_val
-                && (val.contains("hooksPath")
-                    || val.contains("fsmonitor")
-                    || val.contains("diff.external")
-                    || val.contains("credential.helper")
-                    || val.contains("editor")
-                    || val.contains("filter."))
+                && is_forbidden_config_override(val)
             {
                 return Err(GitError::SecurityOverrideAttempt(val.to_string()));
             }
         }
 
-        let mut cmd = Command::new(&self.git_bin);
-        cmd.current_dir(repo_dir);
-
-        // Scrub Git configuration environment variables
-        cmd.env("GIT_CONFIG_NOSYSTEM", "1");
-        let empty_config = std::env::temp_dir().join("porygon_isolated_empty_gitconfig");
-        if !empty_config.exists() {
-            let _ = std::fs::write(&empty_config, b"");
-        }
-        cmd.env("GIT_CONFIG_GLOBAL", &empty_config);
-        cmd.env_remove("GIT_CONFIG_SYSTEM");
-        cmd.env_remove("GIT_CONFIG");
-        cmd.env("GIT_CONFIG_COUNT", "0");
-        cmd.env("GIT_TERMINAL_PROMPT", "0");
-        cmd.env("GIT_ASKPASS", "");
-        cmd.env("GIT_SSH_COMMAND", "");
-        cmd.env("GIT_EXEC_PATH", "");
-
-        // Sanitize PATH to standard system directories
-        #[cfg(windows)]
-        cmd.env(
-            "PATH",
-            r"C:\Windows\System32;C:\Program Files\Git\cmd;C:\Program Files\Git\bin",
-        );
-        #[cfg(unix)]
-        cmd.env("PATH", "/usr/bin:/bin:/usr/local/bin");
-
-        // Global security lockdown options MUST be placed BEFORE the subcommand
-        cmd.arg("--no-pager");
-        cmd.arg("-c").arg(format!("core.hooksPath={dev_null}"));
-        cmd.arg("-c").arg("core.fsmonitor=false");
-        cmd.arg("-c").arg("include.enabled=false");
-        cmd.arg("-c").arg("diff.external=");
-        cmd.arg("-c").arg("core.editor=");
-        cmd.arg("-c").arg("credential.helper=");
-
-        // Caller subcommand and arguments
-        cmd.args(args);
-
-        cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
-
-        let output = cmd.output()?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-            return Err(GitError::CommandFailed {
-                code: output.status.code(),
-                stderr,
-            });
-        }
-
-        Ok(output.stdout)
+        self.run_git_internal(repo_dir, args, &[], None)
     }
 
     pub(crate) fn run_git_with_env(
@@ -189,8 +198,6 @@ impl ConstrainedGitRunner {
         extra_envs: &[(&str, &str)],
         stdin_bytes: Option<&[u8]>,
     ) -> Result<Vec<u8>, GitError> {
-        let dev_null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-
         // Validate caller args
         let mut iter = args.iter().peekable();
         while let Some(&arg) = iter.next() {
@@ -210,12 +217,7 @@ impl ConstrainedGitRunner {
             };
 
             if let Some(val) = config_val
-                && (val.contains("hooksPath")
-                    || val.contains("fsmonitor")
-                    || val.contains("diff.external")
-                    || val.contains("credential.helper")
-                    || val.contains("editor")
-                    || val.contains("filter."))
+                && is_forbidden_config_override(val)
             {
                 return Err(GitError::SecurityOverrideAttempt(val.to_string()));
             }
@@ -238,6 +240,13 @@ impl ConstrainedGitRunner {
         cmd.env("GIT_ASKPASS", "");
         cmd.env("GIT_SSH_COMMAND", "");
         cmd.env("GIT_EXEC_PATH", "");
+        cmd.env("GIT_LFS_SKIP_SMUDGE", "1");
+        cmd.env_remove("GIT_EXTERNAL_DIFF");
+        cmd.env_remove("GIT_DIFF_OPTS");
+        cmd.env_remove("GIT_PAGER");
+        cmd.env_remove("GIT_EDITOR");
+        cmd.env_remove("GIT_SEQUENCE_EDITOR");
+        cmd.env_remove("GIT_SSH");
 
         // Sanitize PATH to standard system directories
         #[cfg(windows)]
@@ -253,14 +262,7 @@ impl ConstrainedGitRunner {
             cmd.env(k, v);
         }
 
-        // Global security lockdown options MUST be placed BEFORE the subcommand
-        cmd.arg("--no-pager");
-        cmd.arg("-c").arg(format!("core.hooksPath={dev_null}"));
-        cmd.arg("-c").arg("core.fsmonitor=false");
-        cmd.arg("-c").arg("include.enabled=false");
-        cmd.arg("-c").arg("diff.external=");
-        cmd.arg("-c").arg("core.editor=");
-        cmd.arg("-c").arg("credential.helper=");
+        apply_security_lockdown(&mut cmd);
 
         // Caller subcommand and arguments
         cmd.args(args);

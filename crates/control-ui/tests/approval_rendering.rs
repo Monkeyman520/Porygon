@@ -1,3 +1,4 @@
+#![allow(unused)]
 use control_ui::views::approvals::{ApprovalSubmissionRequest, ApprovalVisualizer};
 use control_ui::views::diff_viewer::DiffViewer;
 use domain::ChangeType;

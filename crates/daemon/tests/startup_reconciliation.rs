@@ -1,3 +1,4 @@
+#![allow(unused)]
 use daemon::DaemonCoordinator;
 use domain::{ClientRequestId, OperationId, ProjectId};
 use state_store::{AdmissionRequest, StateStoreWriter};
@@ -75,12 +76,23 @@ fn test_startup_reconciliation_reclaims_stale_leases_and_cleans_temporaries() {
         "AGENT",
         "digest-stale",
     );
-    let agent_token =
-        daemon::SessionToken::new("agent-tok", daemon::EndpointRole::Agent, "agent", 3600);
+    let peer = daemon::ipc::auth::PeerIdentity {
+        pid: 1,
+        user_identifier: "sid".into(),
+        is_same_user_logon: true,
+        fingerprint: "sid".into(),
+        identity_verified: true,
+    };
+    let agent_ep = r"\\.\pipe\porygon_agent_recon";
+    let agent_token = coordinator
+        .issue_session(daemon::EndpointRole::Agent, "agent", &peer, agent_ep, 3600)
+        .unwrap();
     let (returned_id, returned_state) = coordinator
         .handle_admit_operation(
             daemon::EndpointRole::Agent,
             &agent_token,
+            &peer,
+            agent_ep,
             "read_file",
             req_duplicate,
         )

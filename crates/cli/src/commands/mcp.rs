@@ -78,7 +78,9 @@ impl McpArgs {
                 let project_id = match resolved.project_id {
                     Some(id) => id,
                     None => {
-                        eprintln!("[mcp-adapter] Error: No authoritative project_id found. Please register this workspace with 'porygon project register' before running MCP.");
+                        eprintln!(
+                            "[mcp-adapter] Error: No authoritative project_id found. Please register this workspace with 'porygon project register' before running MCP."
+                        );
                         std::process::exit(1);
                     }
                 };

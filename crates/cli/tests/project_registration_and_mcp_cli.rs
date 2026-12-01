@@ -1,3 +1,4 @@
+#![allow(unused)]
 use cli::commands::{McpArgs, McpClientType, McpSubcommand, ProjectArgs, ProjectSubcommand};
 use daemon::DaemonCoordinator;
 use state_store::StateStoreWriter;
@@ -35,47 +36,38 @@ fn init_git_repo(path: &std::path::Path) {
 fn test_cli_mcp_print_config_outputs_valid_json() {
     let temp = TempDir::new().unwrap();
     let temp_path = temp.path().to_path_buf();
-    let mut canonical = temp.path().canonicalize().unwrap().to_string_lossy().to_string();
+    let mut canonical = temp
+        .path()
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
     if let Some(stripped) = canonical.strip_prefix(r"\\?\") {
         canonical = stripped.to_string();
     }
 
     // 1. Claude Desktop
-    let claude_json = cli::commands::mcp::generate_client_config(
-        McpClientType::ClaudeDesktop,
-        &temp_path,
-    )
-    .unwrap();
-    assert_eq!(
-        claude_json["mcpServers"]["porygon"]["command"],
-        "porygon"
-    );
+    let claude_json =
+        cli::commands::mcp::generate_client_config(McpClientType::ClaudeDesktop, &temp_path)
+            .unwrap();
+    assert_eq!(claude_json["mcpServers"]["porygon"]["command"], "porygon");
     let args = claude_json["mcpServers"]["porygon"]["args"]
         .as_array()
         .unwrap();
     assert!(args.contains(&serde_json::json!("--project-root")));
     assert!(args.contains(&serde_json::json!(canonical)));
-    assert_eq!(
-        claude_json["mcpServers"]["porygon"]["cwd"],
-        canonical
-    );
+    assert_eq!(claude_json["mcpServers"]["porygon"]["cwd"], canonical);
 
     // 2. Cursor
     let cursor_json =
         cli::commands::mcp::generate_client_config(McpClientType::Cursor, &temp_path).unwrap();
-    assert_eq!(
-        cursor_json["mcpServers"]["porygon"]["command"],
-        "porygon"
-    );
+    assert_eq!(cursor_json["mcpServers"]["porygon"]["command"], "porygon");
     assert_eq!(cursor_json["mcpServers"]["porygon"]["cwd"], canonical);
 
     // 3. Zed
     let zed_json =
         cli::commands::mcp::generate_client_config(McpClientType::Zed, &temp_path).unwrap();
-    assert_eq!(
-        zed_json["context_servers"][0]["command"]["path"],
-        "porygon"
-    );
+    assert_eq!(zed_json["context_servers"][0]["command"]["path"], "porygon");
     assert_eq!(
         zed_json["context_servers"][0]["working_directory"],
         canonical
@@ -88,22 +80,19 @@ fn test_cli_mcp_print_config_fails_on_invalid_project_root() {
 
     // Test 1: Nonexistent subdirectory
     let nonexistent = temp.path().join("definitely_nonexistent_sub");
-    let res1 = cli::commands::mcp::generate_client_config(
-        McpClientType::ClaudeDesktop,
-        &nonexistent,
+    let res1 =
+        cli::commands::mcp::generate_client_config(McpClientType::ClaudeDesktop, &nonexistent);
+    assert!(
+        res1.is_err(),
+        "print-config must fail when root does not exist"
     );
-    assert!(res1.is_err(), "print-config must fail when root does not exist");
 
     // Test 2: File instead of directory
     let file_path = temp.path().join("regular_file.txt");
     fs::write(&file_path, "not a directory").unwrap();
-    let res2 = cli::commands::mcp::generate_client_config(
-        McpClientType::ClaudeDesktop,
-        &file_path,
-    );
+    let res2 = cli::commands::mcp::generate_client_config(McpClientType::ClaudeDesktop, &file_path);
     assert!(res2.is_err(), "print-config must fail when root is a file");
 }
-
 
 #[test]
 fn test_cli_project_register_flow_and_config_generation() {

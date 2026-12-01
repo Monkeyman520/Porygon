@@ -132,7 +132,7 @@ fn test_real_process_kill_fault_injection_and_reconciliation() {
 
     // Completely drop prior writer handle and reboot fresh StateStore instance against same db file
     drop(state_writer);
-    let rebooted_state = StateStoreWriter::new(db_tmp.path(), hmac_key).unwrap();
+    let _rebooted_state = StateStoreWriter::new(db_tmp.path(), hmac_key).unwrap();
     let reader = rusqlite::Connection::open(db_tmp.path()).unwrap();
 
     // A fresh store instance boots up (reboot/recovery scenario)

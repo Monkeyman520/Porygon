@@ -1,3 +1,4 @@
+#![allow(unused)]
 use domain::ProjectId;
 use mcp_adapter::client::AgentClient;
 use mcp_adapter::server::McpStdioServer;

@@ -94,19 +94,27 @@ impl PublishEngine {
         baseline_hashes: &[(PathBuf, String)],
     ) -> Result<(), PublishError> {
         for (rel_path, expected_hash) in baseline_hashes {
-            let live_path = platform_fs::resolve_confined_path(&self.workspace_root, rel_path)
-                .map_err(|e| PublishError::RecoveryRequired(format!("Confinement error: {e}")))?;
-            let actual_hash = if live_path.exists() {
-                let live_bytes = fs::read(&live_path)?;
-                let mut hasher = sha2::Sha256::new();
-                use sha2::Digest;
-                hasher.update(&live_bytes);
-                hex::encode(hasher.finalize())
-            } else {
-                "nonexistent".to_string()
+            // Prefer handle-relative open so authorization is based on the opened object.
+            let live_hash = match platform_fs::open_confined_file(&self.workspace_root, rel_path) {
+                Ok(mut f) => {
+                    use std::io::Read;
+                    let mut buf = Vec::new();
+                    f.read_to_end(&mut buf)
+                        .map_err(|e| PublishError::RecoveryRequired(e.to_string()))?;
+                    let mut hasher = sha2::Sha256::new();
+                    use sha2::Digest;
+                    hasher.update(&buf);
+                    hex::encode(hasher.finalize())
+                }
+                Err(platform_fs::ConfinementError::NotFound(_)) => "nonexistent".to_string(),
+                Err(e) => {
+                    return Err(PublishError::RecoveryRequired(format!(
+                        "Confinement error: {e}"
+                    )));
+                }
             };
 
-            if &actual_hash != expected_hash {
+            if &live_hash != expected_hash {
                 let _ = self
                     .state_store
                     .update_batch_state(batch_id, BatchState::Conflicted);
@@ -139,7 +147,17 @@ impl PublishEngine {
             let backup_path = parent.join(format!(".{}.bak", uuid::Uuid::now_v7()));
             let temp_path = parent.join(format!(".{}.tmp", uuid::Uuid::now_v7()));
 
+            // Ensure parent is reachable through confinement before writing temps.
+            platform_fs::resolve_confined_path(&self.workspace_root, item.original_path.as_path())
+                .map_err(|e| {
+                    PublishError::RecoveryRequired(format!("Confinement error on target: {e}"))
+                })?;
+
+            let observed = crate::platform::observe_target_identity(&target_path)
+                .map_err(|e| PublishError::RecoveryRequired(e.to_string()))?;
+
             // If after_blob exists, decrypt and write to temp replacement file
+            let mut after_sha256: Option<String> = None;
             if let Some(ref digest_str) = item.after_hash {
                 let digest = domain::BlobDigest::new(digest_str);
                 let proj_uuid = uuid::Uuid::parse_str(&artifact.project_id).unwrap();
@@ -152,8 +170,23 @@ impl PublishEngine {
                     )
                     .map_err(|e| PublishError::RecoveryRequired(e.to_string()))?;
 
+                use sha2::Digest;
+                let mut h = sha2::Sha256::new();
+                h.update(&bytes);
+                after_sha256 = Some(hex::encode(h.finalize()));
+
                 fs::write(&temp_path, &bytes)?;
             }
+
+            let evidence = crate::journal::TargetIdentityEvidence {
+                target_volume_id: observed.volume_id.clone(),
+                target_file_id: observed.file_id.clone(),
+                // Live preimage hash (sha256), not a blob-store digest.
+                observed_before_hash: observed.content_hash.clone(),
+                // Postimage sha256 of the bytes staged to the replacement file.
+                intended_after_hash: after_sha256,
+                target_existed: Some(observed.existed),
+            };
 
             let j_id = PublishJournal::record_file_prepared(
                 db_conn,
@@ -164,6 +197,7 @@ impl PublishEngine {
                 item.after_hash.as_deref(),
                 Some(&backup_path),
                 Some(&temp_path),
+                &evidence,
             )?;
 
             staged_items.push(StagedPublishItem {
@@ -186,8 +220,16 @@ impl PublishEngine {
         for item in staged_items {
             match item.change_type {
                 ChangeType::Create | ChangeType::Replace | ChangeType::ApplyPatch => {
-                    atomic_replace_file(&item.target_path, &item.temp_path, Some(&item.backup_path))?;
-                    PublishJournal::update_step(db_conn, &item.journal_id, FilePublishStep::Replaced)?;
+                    atomic_replace_file(
+                        &item.target_path,
+                        &item.temp_path,
+                        Some(&item.backup_path),
+                    )?;
+                    PublishJournal::update_step(
+                        db_conn,
+                        &item.journal_id,
+                        FilePublishStep::Replaced,
+                    )?;
                 }
                 ChangeType::Delete => {
                     if item.target_path.exists() {
@@ -197,7 +239,11 @@ impl PublishEngine {
                         }
                         fs::remove_file(&item.target_path)?;
                     }
-                    PublishJournal::update_step(db_conn, &item.journal_id, FilePublishStep::Replaced)?;
+                    PublishJournal::update_step(
+                        db_conn,
+                        &item.journal_id,
+                        FilePublishStep::Replaced,
+                    )?;
                 }
                 _ => {}
             }
@@ -214,7 +260,8 @@ impl PublishEngine {
         for item in staged_items {
             let _ = fs::remove_file(&item.backup_path);
             let _ = fs::remove_file(&item.temp_path);
-            let _ = PublishJournal::update_step(db_conn, &item.journal_id, FilePublishStep::CleanedUp);
+            let _ =
+                PublishJournal::update_step(db_conn, &item.journal_id, FilePublishStep::CleanedUp);
         }
         Ok(())
     }

@@ -110,7 +110,7 @@ impl EditorConfigResolver {
             if config_path.is_file() {
                 let mut config_file = ec4rs::ConfigFile::open(&config_path)
                     .map_err(|e| EditorConfigError::Parse(e.to_string()))?;
-                let _ = config_file
+                config_file
                     .apply_to(&mut props, &full_path)
                     .map_err(|e| EditorConfigError::Parse(e.to_string()))?;
             }

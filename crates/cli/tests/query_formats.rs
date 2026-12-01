@@ -1,3 +1,4 @@
+#![allow(unused)]
 use cli::{ApprovalCommand, ControlClient, OutputFormat, QueryCommand, escape_terminal_string};
 use domain::{BatchId, OperationId, ProjectId, WorkspaceId};
 use state_store::{CausalChangeRecord, CausalOperationTrace, CausalTraceRecord};

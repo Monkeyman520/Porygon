@@ -36,6 +36,7 @@ pub struct QuerySnapshotCursor {
 
 impl QuerySnapshotCursor {
     /// Constructs and cryptographically signs a new QuerySnapshotCursor.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         hmac_key: &[u8],
         query_fingerprint: impl Into<String>,

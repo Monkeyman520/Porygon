@@ -1,3 +1,4 @@
+#![allow(unused)]
 use cli::commands::approval::CommandError;
 use cli::{ApprovalCommand, ControlClient, OutputFormat, RevealCommand, RevealError};
 use daemon::DaemonCoordinator;

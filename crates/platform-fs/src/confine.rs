@@ -38,7 +38,35 @@ pub fn resolve_confined_path(
                     rel_path.display()
                 )));
             }
-            Component::Normal(_) | Component::CurDir => {}
+            Component::Normal(name) => {
+                let name_str = name.to_string_lossy();
+                // Reject NTFS alternate data streams and reserved device names (Spec §9.2).
+                #[cfg(windows)]
+                {
+                    if name_str.contains(':') {
+                        return Err(ConfinementError::PathEscape(format!(
+                            "Alternate data stream or colon in path component rejected: {name_str}"
+                        )));
+                    }
+                    let base = name_str
+                        .split('.')
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_uppercase();
+                    const RESERVED: &[&str] = &[
+                        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6",
+                        "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6",
+                        "LPT7", "LPT8", "LPT9",
+                    ];
+                    if RESERVED.contains(&base.as_str()) {
+                        return Err(ConfinementError::PathEscape(format!(
+                            "Reserved device name rejected: {name_str}"
+                        )));
+                    }
+                }
+                let _ = &name_str;
+            }
+            Component::CurDir => {}
         }
     }
 
@@ -177,10 +205,15 @@ fn open_confined_file_windows(
     }
 
     let nt_create_file_addr = unsafe {
-        windows_sys::Win32::System::LibraryLoader::GetProcAddress(ntdll, b"NtCreateFile\0".as_ptr())
+        windows_sys::Win32::System::LibraryLoader::GetProcAddress(
+            ntdll,
+            c"NtCreateFile".as_ptr() as *const u8,
+        )
     };
     let nt_create_file: NtCreateFileFn = match nt_create_file_addr {
-        Some(addr) => unsafe { std::mem::transmute(addr) },
+        Some(addr) => unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, NtCreateFileFn>(addr)
+        },
         None => {
             return Err(ConfinementError::VerificationFailed(
                 "NtCreateFile symbol missing in ntdll; fail-closed per Spec §2".to_string(),

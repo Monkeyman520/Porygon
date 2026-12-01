@@ -50,16 +50,24 @@ impl ScopedJobObject {
         }
     }
 
-    pub fn assign_process(&self, process_handle: HANDLE) -> Result<(), SandboxError> {
-        unsafe {
-            let res = AssignProcessToJobObject(self.handle, process_handle);
-            if res == 0 {
-                return Err(SandboxError::SandboxInit(
-                    "Failed to assign process to Windows Job Object".to_string(),
-                ));
-            }
-            Ok(())
+    /// # Safety
+    /// `process_handle` must be a valid process HANDLE that remains open for the call.
+    pub unsafe fn assign_process(&self, process_handle: HANDLE) -> Result<(), SandboxError> {
+        let res = unsafe { AssignProcessToJobObject(self.handle, process_handle) };
+        if res == 0 {
+            return Err(SandboxError::SandboxInit(
+                "Failed to assign process to Windows Job Object".to_string(),
+            ));
         }
+        Ok(())
+    }
+
+    /// Assign a raw HANDLE (used by AppContainer spawn path).
+    ///
+    /// # Safety
+    /// Same as [`Self::assign_process`].
+    pub unsafe fn assign_handle(&self, process_handle: HANDLE) -> Result<(), SandboxError> {
+        unsafe { self.assign_process(process_handle) }
     }
 }
 
@@ -83,6 +91,21 @@ impl ProfileRunner for WindowsJobRunner {
         working_dir: &Path,
         args: &[&str],
     ) -> Result<ValidationEvidence, SandboxError> {
+        // Strong requires AppContainer; Job-only is ProcessTreeContained.
+        if profile.sandbox_grade == CommandSandboxGrade::StrongIsolated {
+            if crate::sandbox::appcontainer::appcontainer_available() {
+                return crate::sandbox::appcontainer::WindowsAppContainerRunner.execute_profile(
+                    profile,
+                    working_dir,
+                    args,
+                );
+            }
+            return Err(SandboxError::SandboxInit(
+                "Windows strong isolation requires AppContainer; unavailable on this system \
+                 — fail-closed per Spec §15"
+                    .into(),
+            ));
+        }
         // 1. Re-validate binary integrity immediately before launch
         let exec_digest = profile.verify_executable_integrity()?;
 
@@ -112,7 +135,7 @@ impl ProfileRunner for WindowsJobRunner {
 
         // Assign child process to Job Object
         let child_handle = child.as_raw_handle() as HANDLE;
-        job.assign_process(child_handle)?;
+        unsafe { job.assign_process(child_handle) }?;
 
         let output = child.wait_with_output()?;
         let duration = start.elapsed().as_millis() as u64;
@@ -130,6 +153,7 @@ impl ProfileRunner for WindowsJobRunner {
             &output.stderr
         };
 
+        // Job Object alone is not a complete sandbox (Spec §15).
         let evidence = ValidationEvidence::new(
             &profile.profile_id,
             profile.compute_profile_digest(),
@@ -139,7 +163,7 @@ impl ProfileRunner for WindowsJobRunner {
             output.status.code(),
             stdout,
             stderr,
-            CommandSandboxGrade::StrongIsolated,
+            CommandSandboxGrade::ProcessTreeContained,
             duration,
         );
 

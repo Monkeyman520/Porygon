@@ -49,7 +49,6 @@ pub struct WorktreeJournalRecord {
 pub struct WorktreeJournal;
 
 impl WorktreeJournal {
-
     /// Records worktree creation and locking.
     pub fn record_worktree_created(
         conn: &Connection,

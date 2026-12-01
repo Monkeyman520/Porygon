@@ -35,6 +35,26 @@ impl FilePublishStep {
             Self::CleanedUp => "CLEANED_UP",
         }
     }
+
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "PREIMAGE_BACKED_UP" => Self::PreimageBackedUp,
+            "REPLACED" => Self::Replaced,
+            "ROLLED_BACK" => Self::RolledBack,
+            "CLEANED_UP" => Self::CleanedUp,
+            _ => Self::Prepared,
+        }
+    }
+}
+
+/// Identity and hash evidence bound to a publish journal entry (Spec §17).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TargetIdentityEvidence {
+    pub target_volume_id: Option<String>,
+    pub target_file_id: Option<String>,
+    pub observed_before_hash: Option<String>,
+    pub intended_after_hash: Option<String>,
+    pub target_existed: Option<bool>,
 }
 
 /// Durable per-file record in the publish journal (Spec §17).
@@ -49,13 +69,13 @@ pub struct FilePublishRecord {
     pub backup_path: Option<PathBuf>,
     pub temporary_path: Option<PathBuf>,
     pub step: FilePublishStep,
+    pub evidence: TargetIdentityEvidence,
 }
 
 /// Transactional per-file publish journal (Spec §17, §17.1, §17.2).
 pub struct PublishJournal;
 
 impl PublishJournal {
-
     pub fn record_barrier(
         conn: &Connection,
         batch_id: BatchId,
@@ -86,6 +106,7 @@ impl PublishJournal {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn record_file_prepared(
         conn: &Connection,
         batch_id: BatchId,
@@ -95,6 +116,7 @@ impl PublishJournal {
         after_blob: Option<&str>,
         backup_path: Option<&Path>,
         temporary_path: Option<&Path>,
+        evidence: &TargetIdentityEvidence,
     ) -> Result<String, JournalError> {
         let journal_id = format!("pj-{}", uuid::Uuid::now_v7());
         let now = OffsetDateTime::now_utc()
@@ -103,8 +125,9 @@ impl PublishJournal {
         conn.execute(
             "INSERT INTO publish_journal (
                 journal_id, batch_id, relative_path, change_type, before_blob, after_blob,
-                backup_path, temporary_path, step, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'PREPARED', ?9, ?10)",
+                backup_path, temporary_path, step, created_at, updated_at,
+                target_volume_id, target_file_id, observed_before_hash, intended_after_hash, target_existed
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'PREPARED', ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 journal_id,
                 batch_id.to_string(),
@@ -116,9 +139,45 @@ impl PublishJournal {
                 temporary_path.map(|p| p.to_string_lossy().to_string()),
                 now,
                 now,
+                evidence.target_volume_id,
+                evidence.target_file_id,
+                evidence.observed_before_hash,
+                evidence.intended_after_hash,
+                evidence.target_existed.map(|b| b as i64),
             ],
         )?;
         Ok(journal_id)
+    }
+
+    /// Updates identity evidence after the target is opened/observed (pre-mutation).
+    pub fn bind_target_evidence(
+        conn: &Connection,
+        journal_id: &str,
+        evidence: &TargetIdentityEvidence,
+    ) -> Result<(), JournalError> {
+        let now = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
+        conn.execute(
+            "UPDATE publish_journal SET
+                target_volume_id = ?1,
+                target_file_id = ?2,
+                observed_before_hash = ?3,
+                intended_after_hash = ?4,
+                target_existed = ?5,
+                updated_at = ?6
+             WHERE journal_id = ?7",
+            params![
+                evidence.target_volume_id,
+                evidence.target_file_id,
+                evidence.observed_before_hash,
+                evidence.intended_after_hash,
+                evidence.target_existed.map(|b| b as i64),
+                now,
+                journal_id,
+            ],
+        )?;
+        Ok(())
     }
 
     pub fn update_step(
@@ -141,19 +200,15 @@ impl PublishJournal {
         batch_id: BatchId,
     ) -> Result<Vec<FilePublishRecord>, JournalError> {
         let mut stmt = conn.prepare(
-            "SELECT journal_id, batch_id, relative_path, change_type, before_blob, after_blob, backup_path, temporary_path, step
+            "SELECT journal_id, batch_id, relative_path, change_type, before_blob, after_blob,
+                    backup_path, temporary_path, step,
+                    target_volume_id, target_file_id, observed_before_hash, intended_after_hash, target_existed
              FROM publish_journal WHERE batch_id = ?1 ORDER BY created_at ASC",
         )?;
 
         let rows = stmt.query_map(params![batch_id.to_string()], |r| {
             let step_str: String = r.get(8)?;
-            let step = match step_str.as_str() {
-                "PREIMAGE_BACKED_UP" => FilePublishStep::PreimageBackedUp,
-                "REPLACED" => FilePublishStep::Replaced,
-                "ROLLED_BACK" => FilePublishStep::RolledBack,
-                "CLEANED_UP" => FilePublishStep::CleanedUp,
-                _ => FilePublishStep::Prepared,
-            };
+            let step = FilePublishStep::from_db(&step_str);
 
             let ct_str: String = r.get(3)?;
             let change_type = match ct_str.as_str() {
@@ -167,6 +222,7 @@ impl PublishJournal {
                 _ => ChangeType::Replace,
             };
 
+            let target_existed: Option<i64> = r.get(13)?;
             Ok(FilePublishRecord {
                 journal_id: r.get(0)?,
                 batch_id,
@@ -177,6 +233,13 @@ impl PublishJournal {
                 backup_path: r.get::<_, Option<String>>(6)?.map(PathBuf::from),
                 temporary_path: r.get::<_, Option<String>>(7)?.map(PathBuf::from),
                 step,
+                evidence: TargetIdentityEvidence {
+                    target_volume_id: r.get(9)?,
+                    target_file_id: r.get(10)?,
+                    observed_before_hash: r.get(11)?,
+                    intended_after_hash: r.get(12)?,
+                    target_existed: target_existed.map(|v| v != 0),
+                },
             })
         })?;
 

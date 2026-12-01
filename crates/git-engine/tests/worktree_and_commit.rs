@@ -116,7 +116,7 @@ fn test_temporary_index_commit_without_mutating_real_index() {
 
     // Record mtime / size of the real .git/index
     let real_index_path = repo_dir.join(".git/index");
-    let real_index_metadata = fs::metadata(&real_index_path).unwrap();
+    let _real_index_metadata = fs::metadata(&real_index_path).unwrap();
 
     // Create private temporary index
     let temp_index_path = repo_dir.join("temp_index.bin");

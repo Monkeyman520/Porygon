@@ -30,3 +30,7 @@ hex = { workspace = true }
 content-store = { path = "../content-store" }
 tempfile = "3.12"
 rusqlite = { workspace = true }
+
+[lints]
+workspace = true
+

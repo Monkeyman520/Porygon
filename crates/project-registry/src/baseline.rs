@@ -80,6 +80,7 @@ pub struct BaselineCaptureEngine {
     state_store: Arc<StateStoreWriter>,
     bounds: BaselineBounds,
     #[cfg(any(test, feature = "test-hooks"))]
+    #[allow(clippy::type_complexity)]
     pub read_intercept_hook: Option<Arc<dyn Fn(&Path) + Send + Sync>>,
 }
 
@@ -216,7 +217,7 @@ impl BaselineCaptureEngine {
             // Step 5: Store captured bytes into encrypted content store
             let digest = self
                 .blob_store
-                .put_blob(project_id, project_key, &content)?;
+                .put_blob(project_id, batch_id, project_key, &content)?;
 
             snapshot_entries.insert(
                 rel_path.clone(),

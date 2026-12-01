@@ -92,9 +92,10 @@ impl ControlUiServer {
 
     /// Starts the background server accept loop.
     pub fn start(&mut self) -> std::io::Result<()> {
-        let listener = self.listener.take().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::Other, "Listener already started")
-        })?;
+        let listener = self
+            .listener
+            .take()
+            .ok_or_else(|| std::io::Error::other("Listener already started"))?;
 
         let running = self.running.clone();
         running.store(true, Ordering::SeqCst);
@@ -262,11 +263,8 @@ fn handle_events_stream(stream: &mut TcpStream, subscribers: &Arc<Mutex<Vec<Send
 }
 
 fn handle_storage_view(stream: &mut TcpStream) {
-    let view = StorageVisualizer::compute_view(
-        500 * 1024 * 1024,
-        850 * 1024 * 1024,
-        1024 * 1024 * 1024,
-    );
+    let view =
+        StorageVisualizer::compute_view(500 * 1024 * 1024, 850 * 1024 * 1024, 1024 * 1024 * 1024);
     let body_json = serde_json::to_string(&view).unwrap_or_default();
     send_http_response(stream, 200, "application/json", &body_json);
 }
@@ -390,11 +388,8 @@ fn handle_approval_submit(
 
             let view = ApprovalVisualizer::prepare_view(&artifact, &req.manifest_digest, 3600);
 
-            let approval = match ApprovalVisualizer::process_approval(
-                &control_client.session_token().principal,
-                &view,
-                &req,
-            ) {
+            let principal = control_client.operator_principal().to_string();
+            let approval = match ApprovalVisualizer::process_approval(&principal, &view, &req) {
                 Ok(a) => a,
                 Err(e) => {
                     send_http_response(

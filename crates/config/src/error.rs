@@ -11,7 +11,8 @@ pub enum ConfigError {
     #[error("Failed to parse TOML configuration in {path}: {source}")]
     TomlParse {
         path: PathBuf,
-        source: toml::de::Error,
+        #[source]
+        source: Box<toml::de::Error>,
     },
     #[error("Security violation in untrusted project configuration at {path}: {detail}")]
     SecurityViolation { path: PathBuf, detail: String },

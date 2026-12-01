@@ -45,20 +45,20 @@ impl BackupManifest {
         let mut hasher = Sha256::new();
         hasher.update(self.schema_version.as_bytes());
         hasher.update(self.backup_id.as_bytes());
-        hasher.update(&self.database_epoch.to_be_bytes());
+        hasher.update(self.database_epoch.to_be_bytes());
         hasher.update(self.epoch_nonce.as_bytes());
-        hasher.update(&self.audit_checkpoint_sequence.to_be_bytes());
+        hasher.update(self.audit_checkpoint_sequence.to_be_bytes());
         hasher.update(self.audit_checkpoint_hash.as_bytes());
         hasher.update(self.sqlite_snapshot_sha256.as_bytes());
 
         for f in &self.files {
             hasher.update(f.relative_path.as_bytes());
             hasher.update(f.sha256_hex.as_bytes());
-            hasher.update(&f.size_bytes.to_be_bytes());
+            hasher.update(f.size_bytes.to_be_bytes());
         }
 
         hasher.update(self.wrapped_keys.algorithm.as_bytes());
-        hasher.update(&self.wrapped_keys.kdf_iterations.to_be_bytes());
+        hasher.update(self.wrapped_keys.kdf_iterations.to_be_bytes());
         hasher.update(self.wrapped_keys.kdf_salt_hex.as_bytes());
         hasher.update(self.wrapped_keys.nonce_hex.as_bytes());
         hasher.update(self.wrapped_keys.wrapped_keys_hex.as_bytes());

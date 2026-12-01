@@ -2,6 +2,7 @@ use crate::platform_alloc::preallocate_file;
 use domain::BatchId;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::path::Path;
 use std::sync::Arc;
@@ -62,6 +63,8 @@ pub struct QuotaManager {
 struct QuotaState {
     used_bytes: u64,
     reserved_bytes: u64,
+    /// Reservations owned by each unpublished batch (Spec §19 / AE5).
+    batch_reservations: HashMap<BatchId, u64>,
     soft_warning_emitted: bool,
 }
 
@@ -72,6 +75,7 @@ impl QuotaManager {
             state: Arc::new(Mutex::new(QuotaState {
                 used_bytes: 0,
                 reserved_bytes: 0,
+                batch_reservations: HashMap::new(),
                 soft_warning_emitted: false,
             })),
         }
@@ -127,6 +131,7 @@ impl QuotaManager {
         }
 
         state.reserved_bytes += bytes;
+        *state.batch_reservations.entry(batch_id).or_insert(0) += bytes;
 
         let mut warning = false;
         if projected >= soft_limit && !state.soft_warning_emitted {
@@ -137,17 +142,41 @@ impl QuotaManager {
         Ok(warning)
     }
 
-    /// Commits a reservation into actual usage.
-    pub fn commit_reservation(&self, bytes: u64) {
+    /// Commits a reservation into actual usage, charging the owning batch.
+    pub fn commit_reservation(&self, batch_id: BatchId, bytes: u64) {
         let mut state = self.state.lock();
         state.reserved_bytes = state.reserved_bytes.saturating_sub(bytes);
+        if let Some(entry) = state.batch_reservations.get_mut(&batch_id) {
+            *entry = entry.saturating_sub(bytes);
+            if *entry == 0 {
+                state.batch_reservations.remove(&batch_id);
+            }
+        }
         state.used_bytes += bytes;
     }
 
     /// Releases a reservation without committing it (e.g. on abort or failure).
-    pub fn release_reservation(&self, bytes: u64) {
+    pub fn release_reservation(&self, batch_id: BatchId, bytes: u64) {
         let mut state = self.state.lock();
         state.reserved_bytes = state.reserved_bytes.saturating_sub(bytes);
+        if let Some(entry) = state.batch_reservations.get_mut(&batch_id) {
+            *entry = entry.saturating_sub(bytes);
+            if *entry == 0 {
+                state.batch_reservations.remove(&batch_id);
+            }
+        }
+    }
+
+    /// Bytes currently reserved by an unpublished batch (for abort ownership).
+    pub fn reserved_for_batch(&self, batch_id: &BatchId) -> u64 {
+        let state = self.state.lock();
+        state.batch_reservations.get(batch_id).copied().unwrap_or(0)
+    }
+
+    /// Batches that currently hold reservations.
+    pub fn batches_with_reservations(&self) -> Vec<BatchId> {
+        let state = self.state.lock();
+        state.batch_reservations.keys().copied().collect()
     }
 
     pub fn current_usage(&self) -> (u64, u64) {

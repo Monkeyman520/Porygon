@@ -28,8 +28,10 @@ pub enum ProfileError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CommandSandboxGrade {
-    /// Strong OS sandbox: Linux Landlock + cgroups / Windows Job Object + restricted token
+    /// Strong OS sandbox: Linux Landlock + no_new_privs (+ seccomp) / Windows AppContainer + Job Object
     StrongIsolated,
+    /// Process-tree kill-on-close only (Job Object). Spec §15: not a complete sandbox.
+    ProcessTreeContained,
     /// Degraded compatibility mode with explicit user grant (never claims strong isolation)
     CompatibilityMode,
 }
@@ -65,6 +67,10 @@ pub struct CommandProfile {
     pub allowed_env_vars: Vec<String>,
     pub sandbox_grade: CommandSandboxGrade,
     pub limits: ResourceLimits,
+    /// AppContainer capability SIDs (well-known names or SDDL). Empty = LPAC
+    /// (no network / broad package access). Spec §15 / KTD17.
+    #[serde(default)]
+    pub appcontainer_capabilities: Vec<String>,
 }
 
 impl CommandProfile {
@@ -84,6 +90,7 @@ impl CommandProfile {
             allowed_env_vars: Vec::new(),
             sandbox_grade: CommandSandboxGrade::StrongIsolated,
             limits: ResourceLimits::default(),
+            appcontainer_capabilities: Vec::new(),
         }
     }
 

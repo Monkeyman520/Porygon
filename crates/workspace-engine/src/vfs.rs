@@ -191,7 +191,7 @@ impl BatchVfs {
 
             match row.change_type.as_str() {
                 "Create" | "Replace" | "ApplyPatch" => {
-                    let digest = BlobDigest::new(&row.after_blob.unwrap_or_default());
+                    let digest = BlobDigest::new(row.after_blob.unwrap_or_default());
                     let size = meta.as_ref().map(|m| m.size_bytes).unwrap_or(0);
                     files.insert(
                         target_path.clone(),
@@ -213,7 +213,7 @@ impl BatchVfs {
                 }
                 "Rename" => {
                     files.retain(|k, _| k != &orig_path);
-                    let digest = BlobDigest::new(&row.after_blob.unwrap_or_default());
+                    let digest = BlobDigest::new(row.after_blob.unwrap_or_default());
                     let size = meta.as_ref().map(|m| m.size_bytes).unwrap_or(0);
                     files.insert(
                         target_path.clone(),

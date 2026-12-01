@@ -1,3 +1,4 @@
+#![allow(unused)]
 use monty_adapter::{MontyLimits, MontySandboxConfig, MontyWorkerPool, WorkerSpec};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -39,6 +40,7 @@ fn test_sandbox_configuration_strips_ambient_variables() {
         allow_network: false,
         allow_process_spawn: false,
         scratch_dir: scratch_dir.clone(),
+        require_strong_isolation: false,
     };
 
     let limits = MontyLimits::default();

@@ -75,11 +75,10 @@ where
     // 3. Load Project Config (if project root found and config exists)
     let project_config = if let Some(root) = &project_root {
         if let Some(cfg_path) = resolve_project_config_path(root) {
-            let content =
-                fs::read_to_string(&cfg_path).map_err(|source| ConfigError::Io {
-                    path: cfg_path.clone(),
-                    source,
-                })?;
+            let content = fs::read_to_string(&cfg_path).map_err(|source| ConfigError::Io {
+                path: cfg_path.clone(),
+                source,
+            })?;
             validate_and_parse_project_config(&content, &cfg_path)?
         } else {
             ProjectConfig::default()

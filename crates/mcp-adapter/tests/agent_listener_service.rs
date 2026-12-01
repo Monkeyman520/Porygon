@@ -1,3 +1,4 @@
+#![allow(unused)]
 use domain::{BatchId, ClientRequestId, ProjectId, WorkspaceId};
 use mcp_adapter::client::AgentClient;
 use std::sync::Arc;

@@ -68,7 +68,7 @@ fn test_migrations_fresh_and_incremental_v2_to_v3() {
         .prepare("SELECT max(version) FROM _schema_migrations")
         .unwrap();
     let max_v: u32 = stmt.query_row([], |r| r.get(0)).unwrap();
-    assert_eq!(max_v, 8);
+    assert_eq!(max_v, 9);
 
     let batch_head_col = reader.prepare("SELECT head_revision FROM batches");
     assert!(batch_head_col.is_ok());
@@ -76,9 +76,11 @@ fn test_migrations_fresh_and_incremental_v2_to_v3() {
     assert!(cb_lineage_cols.is_ok());
     let wt_journal = reader.prepare("SELECT worktree_id, status FROM worktree_journal");
     assert!(wt_journal.is_ok());
-    let host_calls = reader.prepare("SELECT host_call_id, suspension_sequence FROM monty_host_calls");
+    let host_calls =
+        reader.prepare("SELECT host_call_id, suspension_sequence FROM monty_host_calls");
     assert!(host_calls.is_ok());
-    let pub_journal = reader.prepare("SELECT journal_id, step FROM publish_journal");
+    let pub_journal =
+        reader.prepare("SELECT journal_id, step, target_file_id FROM publish_journal");
     assert!(pub_journal.is_ok());
     let pub_barriers = reader.prepare("SELECT batch_id, barrier FROM publish_barriers");
     assert!(pub_barriers.is_ok());

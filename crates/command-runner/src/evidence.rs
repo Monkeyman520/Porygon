@@ -25,6 +25,7 @@ pub struct ValidationEvidence {
 }
 
 impl ValidationEvidence {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         profile_id: impl Into<String>,
         profile_digest: impl Into<String>,

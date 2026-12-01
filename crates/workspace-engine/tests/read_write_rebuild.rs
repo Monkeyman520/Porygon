@@ -1,7 +1,6 @@
 use content_store::{BlobStore, QuotaConfig, QuotaManager};
 use domain::{BatchId, BatchState, OperationId, ProjectId, WorkspaceId};
 use state_store::StateStoreWriter;
-use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
 use workspace_engine::{
@@ -64,7 +63,7 @@ fn test_read_write_rebuild_lifecycle() {
     // 1. Create batch with initial baseline
     let base_content = b"hello baseline world\nline 2\nline 3\n";
     let base_digest = blob_store
-        .put_blob(proj_id, &enc_key, base_content)
+        .put_blob(proj_id, domain::BatchId::new_v7(), &enc_key, base_content)
         .unwrap();
     state_writer
         .record_blob_reference(proj_id, &base_digest, base_content.len() as u64)

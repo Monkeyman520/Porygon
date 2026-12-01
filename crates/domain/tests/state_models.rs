@@ -129,8 +129,7 @@ fn test_batch_state_from_db_str_roundtrip_and_unknown_error() {
         assert_eq!(BatchState::from_db_str(db_str).unwrap(), state);
     }
 
-    let err: UnknownBatchStateError =
-        BatchState::from_db_str("INVALID_BATCH_STATE").unwrap_err();
+    let err: UnknownBatchStateError = BatchState::from_db_str("INVALID_BATCH_STATE").unwrap_err();
     assert_eq!(
         err,
         UnknownBatchStateError("INVALID_BATCH_STATE".to_string())

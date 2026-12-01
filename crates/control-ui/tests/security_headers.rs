@@ -1,3 +1,4 @@
+#![allow(unused)]
 use control_ui::security::{SecurityError, SecurityPolicy};
 use std::collections::HashMap;
 

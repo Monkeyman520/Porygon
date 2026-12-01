@@ -12,7 +12,7 @@ pub enum LinuxSocketError {
     PeerCredFailed(String),
 }
 
-/// Linux Unix domain socket endpoint in 0700 runtime directory with 0600 socket mode and SO_PEERCRED check (Spec §20).
+/// Linux Unix domain socket endpoint in a user-owned directory with 0600 mode and SO_PEERCRED (Spec §20).
 pub struct LinuxUnixServer {
     socket_path: PathBuf,
     listener: UnixListener,
@@ -21,13 +21,21 @@ pub struct LinuxUnixServer {
 impl LinuxUnixServer {
     pub fn new(socket_path: impl AsRef<Path>) -> Result<Self, LinuxSocketError> {
         let path = socket_path.as_ref().to_path_buf();
+        if let Some(parent) = path.parent() {
+            // Ensure parent exists and is private to the user (0700).
+            let _ = std::fs::create_dir_all(parent);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            }
+        }
         if path.exists() {
             let _ = std::fs::remove_file(&path);
         }
 
         let listener = UnixListener::bind(&path)?;
 
-        // Ensure socket permissions are 0600
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -43,7 +51,6 @@ impl LinuxUnixServer {
     pub fn accept(&self) -> Result<(UnixStream, PeerIdentity), LinuxSocketError> {
         let (stream, _) = self.listener.accept()?;
 
-        // Verify peer credentials via SO_PEERCRED
         #[cfg(target_os = "linux")]
         let identity = {
             use std::os::unix::io::AsRawFd;
@@ -69,19 +76,24 @@ impl LinuxUnixServer {
 
             let my_uid = unsafe { libc::getuid() };
             let is_same_user = ucred.uid == my_uid;
+            let mut hasher = sha2::Sha256::new();
+            use sha2::Digest;
+            hasher.update(ucred.uid.to_le_bytes());
+            let fp = hex::encode(hasher.finalize());
 
             PeerIdentity {
                 pid: ucred.pid as u32,
                 user_identifier: ucred.uid.to_string(),
                 is_same_user_logon: is_same_user,
+                fingerprint: fp,
+                identity_verified: true,
             }
         };
 
         #[cfg(not(target_os = "linux"))]
-        let identity = PeerIdentity {
-            pid: 0,
-            user_identifier: "unix_peer".to_string(),
-            is_same_user_logon: true,
+        let identity = {
+            // Non-Linux unix (e.g. macOS) — mark unverified so human-only methods fail closed.
+            PeerIdentity::unverified(0)
         };
 
         Ok((stream, identity))

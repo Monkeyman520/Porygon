@@ -23,6 +23,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_Security",
     "Win32_Security_Cryptography",
+    "Win32_Security_Isolation",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_System_Kernel",
@@ -44,3 +45,7 @@ path = "../../tests/platform-matrix/secret_service_live.rs"
 [[test]]
 name = "windows_confinement_race"
 path = "../../tests/platform-matrix/windows_confinement_race.rs"
+
+[lints]
+workspace = true
+

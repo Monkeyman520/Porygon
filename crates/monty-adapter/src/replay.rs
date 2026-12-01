@@ -58,7 +58,6 @@ pub struct StoredHostCall {
 pub struct HostCallJournal;
 
 impl HostCallJournal {
-
     /// Checks if a prior host call result exists at `suspension_sequence`.
     pub fn check_or_replay(
         conn: &Connection,

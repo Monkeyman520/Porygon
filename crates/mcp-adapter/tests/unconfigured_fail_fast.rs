@@ -1,3 +1,4 @@
+#![allow(unused)]
 use std::process::Command;
 use tempfile::tempdir;
 
@@ -47,7 +48,10 @@ fn test_mcp_adapter_fails_fast_on_invalid_explicit_project_root() {
         .expect("Failed to spawn mcp-adapter");
 
     assert!(!output.status.success());
-    assert!(output.stdout.is_empty(), "Stdout must be empty on invalid project root");
+    assert!(
+        output.stdout.is_empty(),
+        "Stdout must be empty on invalid project root"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("Configuration error") || stderr.contains("does not exist"),

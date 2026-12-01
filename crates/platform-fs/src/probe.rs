@@ -92,6 +92,103 @@ pub fn probe_volume_identity(path: &Path) -> std::io::Result<String> {
     }
 }
 
+/// Returns the volume filesystem name (e.g. "NTFS", "ReFS") for the volume containing `path`.
+#[cfg(windows)]
+pub fn probe_volume_fs_type(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+
+    let abs = path.canonicalize().ok()?;
+    let abs_wide: Vec<u16> = abs
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut vol_root = vec![0u16; 32768];
+    let ok = unsafe {
+        GetVolumePathNameW(
+            abs_wide.as_ptr(),
+            vol_root.as_mut_ptr(),
+            vol_root.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+
+    let mut fs_name = [0u16; 261];
+    let ok = unsafe {
+        GetVolumeInformationW(
+            vol_root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            fs_name.as_mut_ptr(),
+            fs_name.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let len = fs_name
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(fs_name.len());
+    Some(String::from_utf16_lossy(&fs_name[..len]))
+}
+
+#[cfg(not(windows))]
+pub fn probe_volume_fs_type(_path: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+/// Returns the filesystem name (e.g. "NTFS", "ReFS") for the volume containing `path`.
+pub fn probe_volume_fs_name(path: &Path) -> Option<String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
+
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let path_str = canonical.to_string_lossy();
+    let root = if let Some(trimmed) = path_str.strip_prefix(r"\\?\") {
+        if let Some(colon) = trimmed.find(':') {
+            format!("{}:\\", &trimmed[..colon])
+        } else {
+            return None;
+        }
+    } else if let Some(colon) = path_str.find(':') {
+        format!("{}:\\", &path_str[..colon])
+    } else {
+        return None;
+    };
+    let root_wide: Vec<u16> = OsStr::new(&root).encode_wide().chain(Some(0)).collect();
+    let mut fs_name = [0u16; 256];
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root_wide.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            fs_name.as_mut_ptr(),
+            fs_name.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let name_len = fs_name
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(fs_name.len());
+    Some(String::from_utf16_lossy(&fs_name[..name_len]))
+}
+
 #[cfg(windows)]
 fn probe_windows_security_grade(path: &Path) -> SecurityGrade {
     use std::ffi::OsStr;
@@ -145,34 +242,31 @@ fn probe_windows_security_grade(path: &Path) -> SecurityGrade {
             {
                 let probe_file = temp_sub.path().join("probe.bin");
                 let probe_bytes = b"porygon-handle-probe-verification-bytes";
-                if std::fs::write(&probe_file, probe_bytes).is_ok() {
-                    if let Ok(rel_probe) = probe_file.strip_prefix(path) {
-                        if let Ok(mut opened) = crate::open_confined_file(path, rel_probe) {
-                            use std::io::Read;
-                            let mut read_buf = Vec::new();
-                            if opened.read_to_end(&mut read_buf).is_ok() && read_buf == probe_bytes
-                            {
-                                // 2. Mandatory negative probe: verify that intermediate reparse points / symlinks
-                                // are strictly rejected by the parent-handle relative traversal per Spec §9.2.
-                                // If current process cannot create symlinks to test reparse rejection, fail-closed to ReadOnlyCompat.
-                                let link_sub = temp_sub.path().join("probe_link");
-                                match std::os::windows::fs::symlink_dir(temp_sub.path(), &link_sub)
+                if std::fs::write(&probe_file, probe_bytes).is_ok()
+                    && let Ok(rel_probe) = probe_file.strip_prefix(path)
+                    && let Ok(mut opened) = crate::open_confined_file(path, rel_probe)
+                {
+                    use std::io::Read;
+                    let mut read_buf = Vec::new();
+                    if opened.read_to_end(&mut read_buf).is_ok() && read_buf == probe_bytes {
+                        // 2. Mandatory negative probe: verify that intermediate reparse points / symlinks
+                        // are strictly rejected by the parent-handle relative traversal per Spec §9.2.
+                        // If current process cannot create symlinks to test reparse rejection, fail-closed to ReadOnlyCompat.
+                        let link_sub = temp_sub.path().join("probe_link");
+                        match std::os::windows::fs::symlink_dir(temp_sub.path(), &link_sub) {
+                            Ok(_) => {
+                                let neg_rel = link_sub.join("probe.bin");
+                                if let Ok(rel_neg) = neg_rel.strip_prefix(path)
+                                    && crate::open_confined_file(path, rel_neg).is_ok()
                                 {
-                                    Ok(_) => {
-                                        let neg_rel = link_sub.join("probe.bin");
-                                        if let Ok(rel_neg) = neg_rel.strip_prefix(path) {
-                                            if crate::open_confined_file(path, rel_neg).is_ok() {
-                                                // Reparse defense violated! Fail-closed to ReadOnlyCompat
-                                                return SecurityGrade::ReadOnlyCompat;
-                                            }
-                                        }
-                                        return SecurityGrade::StrongWritable;
-                                    }
-                                    Err(_) => {
-                                        // Cannot prove reparse rejection capability in unprivileged Windows token; fail-closed per Spec §2, §9.1
-                                        return SecurityGrade::ReadOnlyCompat;
-                                    }
+                                    // Reparse defense violated! Fail-closed to ReadOnlyCompat
+                                    return SecurityGrade::ReadOnlyCompat;
                                 }
+                                return SecurityGrade::StrongWritable;
+                            }
+                            Err(_) => {
+                                // Cannot prove reparse rejection capability in unprivileged Windows token; fail-closed per Spec §2, §9.1
+                                return SecurityGrade::ReadOnlyCompat;
                             }
                         }
                     }

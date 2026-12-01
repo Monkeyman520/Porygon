@@ -73,9 +73,8 @@ impl StateStoreReader {
     /// Queries latest sequence and hash from audit_events.
     pub fn get_latest_audit_checkpoint(&self) -> Result<(u64, String), StateStoreError> {
         let conn = self.open_connection()?;
-        let mut stmt = conn.prepare(
-            "SELECT sequence, hash FROM audit_events ORDER BY sequence DESC LIMIT 1",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT sequence, hash FROM audit_events ORDER BY sequence DESC LIMIT 1")?;
         let mut rows = stmt.query([])?;
         if let Some(r) = rows.next()? {
             Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))
@@ -309,10 +308,7 @@ impl StateStoreReader {
     }
 
     /// Queries a batch record by BatchId.
-    pub fn get_batch(
-        &self,
-        batch_id: BatchId,
-    ) -> Result<Option<BatchRecord>, StateStoreError> {
+    pub fn get_batch(&self, batch_id: BatchId) -> Result<Option<BatchRecord>, StateStoreError> {
         let conn = self.open_connection()?;
         let mut stmt = conn.prepare(
             "SELECT batch_id, workspace_id, project_id, state, base_commit_hash, head_revision, created_at, updated_at

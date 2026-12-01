@@ -1,4 +1,4 @@
-use command_runner::{CommandProfile, CommandSandboxGrade, ProfileError, ProfileRunner};
+use command_runner::{CommandProfile, ProfileError};
 use sha2::{Digest, Sha256};
 use std::fs;
 use tempfile::TempDir;

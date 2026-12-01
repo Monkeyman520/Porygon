@@ -24,12 +24,18 @@ pub struct PreparedMutation {
     pub patch_bytes: Option<Vec<u8>>,
 }
 
-/// Fault injection hook point for testing process crash boundaries.
+/// Fault injection hook point for testing process crash boundaries (Spec §26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FaultInjectionPoint {
     None,
-    /// Abruptly crash/exit immediately after all physical files are written, right before SQLite transaction.
+    /// Crash immediately after durable mutation intent is persisted, before any blob write.
+    CrashAfterIntent,
+    /// Crash after encrypted temp blobs are written, before finalize/rename.
+    CrashAfterTempWrite,
+    /// Crash after all physical files are finalized, right before SQLite linearization.
     CrashBeforeSqliteCommit,
+    /// Crash immediately after the SQLite linearization transaction commits.
+    CrashAfterSqliteCommit,
 }
 
 /// Coordinates multi-file intent and atomic linearization point commits across physical disk and SQLite.
@@ -53,15 +59,18 @@ impl CrossStoreCoordinator {
         self
     }
 
-    /// Single blob commit helper.
+    /// Single blob commit helper charged to an explicit owning batch.
     pub fn commit_blob_linearized(
         &self,
         project_id: ProjectId,
+        owning_batch: BatchId,
         key: &[u8],
         plaintext: &[u8],
     ) -> Result<domain::BlobDigest, LinearizationError> {
         let size = plaintext.len() as u64;
-        let digest = self.blob_store.put_blob(project_id, key, plaintext)?;
+        let digest = self
+            .blob_store
+            .put_blob(project_id, owning_batch, key, plaintext)?;
         self.state_store
             .record_blob_reference(project_id, &digest, size)?;
         Ok(digest)
@@ -79,6 +88,24 @@ impl CrossStoreCoordinator {
         operation_id: OperationId,
         expected_parent_revision: Option<u64>,
         mutations: &[PreparedMutation],
+    ) -> Result<Vec<ChangeBlobId>, LinearizationError> {
+        self.commit_prepared_mutations_fenced(
+            batch_id,
+            operation_id,
+            expected_parent_revision,
+            mutations,
+            None,
+        )
+    }
+
+    /// Same as commit_prepared_mutations, with optional worker fencing on the owning operation.
+    pub fn commit_prepared_mutations_fenced(
+        &self,
+        batch_id: BatchId,
+        operation_id: OperationId,
+        expected_parent_revision: Option<u64>,
+        mutations: &[PreparedMutation],
+        expected_generation: Option<u64>,
     ) -> Result<Vec<ChangeBlobId>, LinearizationError> {
         let intent_id = format!("intent-{}", uuid::Uuid::now_v7());
         let intent_payload = serde_json::json!({
@@ -102,9 +129,9 @@ impl CrossStoreCoordinator {
             let mut change = m.change.clone();
 
             if let Some(before) = &m.before_bytes {
-                let digest = self
-                    .blob_store
-                    .put_blob(m.change.project_id, &m.key, before)?;
+                let digest =
+                    self.blob_store
+                        .put_blob(m.change.project_id, batch_id, &m.key, before)?;
                 blob_refs.push((
                     m.change.project_id,
                     digest.as_str().to_string(),
@@ -113,9 +140,9 @@ impl CrossStoreCoordinator {
                 change.before_blob = Some(digest);
             }
             if let Some(after) = &m.after_bytes {
-                let digest = self
-                    .blob_store
-                    .put_blob(m.change.project_id, &m.key, after)?;
+                let digest =
+                    self.blob_store
+                        .put_blob(m.change.project_id, batch_id, &m.key, after)?;
                 blob_refs.push((
                     m.change.project_id,
                     digest.as_str().to_string(),
@@ -124,9 +151,9 @@ impl CrossStoreCoordinator {
                 change.after_blob = Some(digest);
             }
             if let Some(patch) = &m.patch_bytes {
-                let digest = self
-                    .blob_store
-                    .put_blob(m.change.project_id, &m.key, patch)?;
+                let digest =
+                    self.blob_store
+                        .put_blob(m.change.project_id, batch_id, &m.key, patch)?;
                 blob_refs.push((
                     m.change.project_id,
                     digest.as_str().to_string(),
@@ -148,6 +175,7 @@ impl CrossStoreCoordinator {
             expected_parent_revision,
             blob_refs,
             changes,
+            expected_generation.map(|g| (operation_id, g)),
         )?;
         let committed_ids = mutations.iter().map(|m| m.change.change_id).collect();
         Ok(committed_ids)

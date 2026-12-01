@@ -16,10 +16,8 @@ fn test_default_fallback_with_isolated_global() {
 
     // Isolated env lookup ensuring no ambient user config is discovered
     let empty_env = HashMap::<&str, String>::new();
-    let resolved = resolve_config_with_env(&cli, Some(temp.path()), |k| {
-        empty_env.get(k).cloned()
-    })
-    .unwrap();
+    let resolved =
+        resolve_config_with_env(&cli, Some(temp.path()), |k| empty_env.get(k).cloned()).unwrap();
 
     assert_eq!(resolved.daemon_endpoint, default_daemon_endpoint());
     assert_eq!(resolved.operator_principal, default_operator_principal());
@@ -54,22 +52,15 @@ default_principal = "global-principal"
     #[cfg(not(windows))]
     let env_key = "XDG_CONFIG_HOME";
 
-    let env_map = HashMap::from([(
-        env_key,
-        temp_global.path().to_string_lossy().to_string(),
-    )]);
+    let env_map = HashMap::from([(env_key, temp_global.path().to_string_lossy().to_string())]);
 
     let cli = CliOptions::default();
-    let resolved =
-        resolve_config_with_env(&cli, Some(temp_workspace.path()), |k| {
-            env_map.get(k).cloned()
-        })
-        .unwrap();
+    let resolved = resolve_config_with_env(&cli, Some(temp_workspace.path()), |k| {
+        env_map.get(k).cloned()
+    })
+    .unwrap();
 
-    assert_eq!(
-        resolved.daemon_endpoint,
-        r"\\.\pipe\global_custom_endpoint"
-    );
+    assert_eq!(resolved.daemon_endpoint, r"\\.\pipe\global_custom_endpoint");
     assert_eq!(resolved.operator_principal, "global-principal");
 }
 
@@ -183,14 +174,17 @@ name = "env-override-test"
     fs::write(porygon_dir.join("config.toml"), project_toml).unwrap();
 
     let env_map = HashMap::from([
-        ("PORYGON_DAEMON_ENDPOINT", r"\\.\pipe\env_pipe_endpoint".to_string()),
+        (
+            "PORYGON_DAEMON_ENDPOINT",
+            r"\\.\pipe\env_pipe_endpoint".to_string(),
+        ),
         ("PORYGON_AGENT_PRINCIPAL", "env-principal".to_string()),
         ("PORYGON_PROJECT_ID", env_uuid.to_string()),
     ]);
 
     let cli = CliOptions::default();
-    let resolved = resolve_config_with_env(&cli, Some(temp.path()), |k| env_map.get(k).cloned())
-        .unwrap();
+    let resolved =
+        resolve_config_with_env(&cli, Some(temp.path()), |k| env_map.get(k).cloned()).unwrap();
 
     assert_eq!(resolved.daemon_endpoint, r"\\.\pipe\env_pipe_endpoint");
     assert_eq!(resolved.operator_principal, "env-principal");
@@ -213,9 +207,7 @@ name = "fallback-target"
     );
     fs::write(porygon_dir.join("config.toml"), project_toml).unwrap();
 
-    let env_map = HashMap::from([
-        ("PORYGON_PROJECT_ID", "not-a-valid-uuid-format".to_string()),
-    ]);
+    let env_map = HashMap::from([("PORYGON_PROJECT_ID", "not-a-valid-uuid-format".to_string())]);
 
     let cli = CliOptions::default();
     let res = resolve_config_with_env(&cli, Some(temp.path()), |k| env_map.get(k).cloned());
@@ -230,9 +222,7 @@ name = "fallback-target"
 #[test]
 fn test_invalid_legacy_env_project_id_fails_fast() {
     let temp = tempdir().unwrap();
-    let env_map = HashMap::from([
-        ("PROJECT_ID", "legacy-invalid-uuid".to_string()),
-    ]);
+    let env_map = HashMap::from([("PROJECT_ID", "legacy-invalid-uuid".to_string())]);
 
     let cli = CliOptions::default();
     let res = resolve_config_with_env(&cli, Some(temp.path()), |k| env_map.get(k).cloned());
@@ -247,9 +237,7 @@ fn test_invalid_legacy_env_project_id_fails_fast() {
 #[test]
 fn test_invalid_legacy_env_workspace_id_fails_fast() {
     let temp = tempdir().unwrap();
-    let env_map = HashMap::from([
-        ("WORKSPACE_ID", "legacy-invalid-workspace-uuid".to_string()),
-    ]);
+    let env_map = HashMap::from([("WORKSPACE_ID", "legacy-invalid-workspace-uuid".to_string())]);
 
     let cli = CliOptions::default();
     let res = resolve_config_with_env(&cli, Some(temp.path()), |k| env_map.get(k).cloned());
@@ -264,9 +252,7 @@ fn test_invalid_legacy_env_workspace_id_fails_fast() {
 #[test]
 fn test_invalid_env_workspace_id_fails_fast() {
     let temp = tempdir().unwrap();
-    let env_map = HashMap::from([
-        ("PORYGON_WORKSPACE_ID", "malformed-workspace-id".to_string()),
-    ]);
+    let env_map = HashMap::from([("PORYGON_WORKSPACE_ID", "malformed-workspace-id".to_string())]);
 
     let cli = CliOptions::default();
     let res = resolve_config_with_env(&cli, Some(temp.path()), |k| env_map.get(k).cloned());
@@ -372,9 +358,7 @@ fn test_find_project_root_upward() {
 fn test_global_path_resolution_with_injected_env() {
     #[cfg(windows)]
     {
-        let env_map = HashMap::from([
-            ("LOCALAPPDATA", r"C:\fake\localappdata".to_string()),
-        ]);
+        let env_map = HashMap::from([("LOCALAPPDATA", r"C:\fake\localappdata".to_string())]);
         let path = resolve_global_config_path_with_env(|k| env_map.get(k).cloned()).unwrap();
         assert_eq!(
             path,
@@ -383,9 +367,7 @@ fn test_global_path_resolution_with_injected_env() {
     }
     #[cfg(not(windows))]
     {
-        let env_map = HashMap::from([
-            ("XDG_CONFIG_HOME", "/fake/xdg".to_string()),
-        ]);
+        let env_map = HashMap::from([("XDG_CONFIG_HOME", "/fake/xdg".to_string())]);
         let path = resolve_global_config_path_with_env(|k| env_map.get(k).cloned()).unwrap();
         assert_eq!(path, PathBuf::from("/fake/xdg/porygon/config.toml"));
     }

@@ -44,7 +44,8 @@ impl TemporaryIndexContext {
         Ok(())
     }
 
-    /// Adds or updates a file directly in the temporary index via `git add`.
+    /// Adds or updates a file in the temporary index without invoking clean filters.
+    /// Uses `hash-object --no-filters -w` + `update-index --cacheinfo` (not `git add`).
     pub fn add_path(
         &self,
         worktree_dir: &Path,
@@ -55,8 +56,46 @@ impl TemporaryIndexContext {
             self.index_path.to_str().unwrap_or_default(),
         )];
         let path_str = relative_path.to_str().unwrap_or_default();
-        self.git_runner
-            .run_git_with_env(worktree_dir, &["add", "--", path_str], &envs)?;
+        let abs = worktree_dir.join(relative_path);
+        let abs_str = abs.to_str().unwrap_or_default();
+
+        // Hash working-tree bytes as-is; --no-filters prevents repository clean filters.
+        let blob_out = self.git_runner.run_git_with_env(
+            worktree_dir,
+            &["hash-object", "-w", "--no-filters", "--", abs_str],
+            &envs,
+        )?;
+        let blob_hash = String::from_utf8_lossy(&blob_out).trim().to_string();
+        if blob_hash.len() < 40 {
+            return Err(TemporaryIndexError::Parse(format!(
+                "Invalid blob hash from hash-object: {blob_hash}"
+            )));
+        }
+
+        // Infer mode: 100755 if executable bit set, else 100644.
+        let mode = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let meta = std::fs::metadata(&abs)?;
+                if meta.permissions().mode() & 0o111 != 0 {
+                    0o100755u32
+                } else {
+                    0o100644u32
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                0o100644u32
+            }
+        };
+        let mode_str = format!("{:o}", mode);
+        let cacheinfo = format!("{},{},{}", mode_str, blob_hash, path_str);
+        self.git_runner.run_git_with_env(
+            worktree_dir,
+            &["update-index", "--add", "--cacheinfo", &cacheinfo],
+            &envs,
+        )?;
         Ok(())
     }
 

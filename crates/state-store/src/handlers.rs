@@ -197,9 +197,9 @@ pub fn claim_operation(
     operation_id: OperationId,
     lease_seconds: u64,
 ) -> Result<ClaimGeneration, StateStoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT claim_generation, state FROM operations WHERE operation_id = ?1",
-    )?;
+    // Single-statement CAS: only succeed if the generation still matches what we read.
+    let mut stmt =
+        conn.prepare("SELECT claim_generation, state FROM operations WHERE operation_id = ?1")?;
     let (current_gen, _state): (u64, String) = stmt
         .query_row(params![operation_id.to_string()], |row| {
             Ok((row.get(0)?, row.get(1)?))
@@ -213,11 +213,23 @@ pub fn claim_operation(
         .unwrap_or_default();
     let now_str = now.format(&Rfc3339).unwrap_or_default();
 
-    conn.execute(
+    let rows = conn.execute(
         "UPDATE operations SET state = 'CLAIMED', claim_generation = ?1, worker_lease_until = ?2, updated_at = ?3
-         WHERE operation_id = ?4",
-        params![next_gen.as_u64(), lease_until, now_str, operation_id.to_string()],
+         WHERE operation_id = ?4 AND claim_generation = ?5",
+        params![
+            next_gen.as_u64(),
+            lease_until,
+            now_str,
+            operation_id.to_string(),
+            current_gen
+        ],
     )?;
+    if rows == 0 {
+        return Err(StateStoreError::FencingViolation {
+            current_gen,
+            attempted_gen: next_gen.as_u64(),
+        });
+    }
 
     Ok(next_gen)
 }
@@ -230,9 +242,8 @@ pub fn update_operation_state(
     result_json: Option<&str>,
     error_json: Option<&str>,
 ) -> Result<(), StateStoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT claim_generation FROM operations WHERE operation_id = ?1",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT claim_generation FROM operations WHERE operation_id = ?1")?;
     let current_gen: u64 = stmt
         .query_row(params![operation_id.to_string()], |row| row.get(0))
         .map_err(|_| StateStoreError::OperationNotFound(operation_id.to_string()))?;
@@ -270,9 +281,8 @@ pub fn append_audit_event(
     event_type: &str,
     payload_json: &str,
 ) -> Result<AuditEventId, StateStoreError> {
-    let mut stmt = conn.prepare(
-        "SELECT sequence, hash FROM audit_events ORDER BY sequence DESC LIMIT 1",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT sequence, hash FROM audit_events ORDER BY sequence DESC LIMIT 1")?;
     let last = stmt
         .query_row([], |row| {
             Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
@@ -329,13 +339,8 @@ pub fn verify_audit_integrity(
         if prev_hash != expected_prev {
             return Err(StateStoreError::AuditIntegrityViolation { sequence: seq });
         }
-        let expected_hash = compute_event_hash(
-            hmac_key,
-            &prev_hash,
-            seq,
-            &event_type,
-            &payload_json,
-        );
+        let expected_hash =
+            compute_event_hash(hmac_key, &prev_hash, seq, &event_type, &payload_json);
         if hash != expected_hash {
             return Err(StateStoreError::AuditIntegrityViolation { sequence: seq });
         }
@@ -384,9 +389,25 @@ pub fn commit_linearized_batch(
     expected_parent_revision: Option<u64>,
     blobs: &[(ProjectId, String, u64)],
     changes: &[domain::ChangeBlob],
+    expected_generation: Option<(OperationId, u64)>,
 ) -> Result<(), StateStoreError> {
     let tx = conn.transaction()?;
     let now = current_timestamp_rfc3339();
+
+    // Worker fencing (Spec §8): every durable content commit compares the active generation.
+    if let Some((op_id, expected_gen)) = expected_generation {
+        let current_gen: u64 = tx.query_row(
+            "SELECT claim_generation FROM operations WHERE operation_id = ?1",
+            params![op_id.to_string()],
+            |r| r.get(0),
+        )?;
+        if current_gen != expected_gen {
+            return Err(StateStoreError::FencingViolation {
+                current_gen,
+                attempted_gen: expected_gen,
+            });
+        }
+    }
 
     // If changes are present and expected_parent_revision is specified, perform CAS on batch head_revision
     if let (Some(first_change), Some(expected_rev)) = (changes.first(), expected_parent_revision) {
@@ -525,10 +546,7 @@ pub fn create_batch_with_baseline(
     Ok(())
 }
 
-pub fn advance_database_epoch(
-    conn: &mut Connection,
-    nonce: &str,
-) -> Result<u64, StateStoreError> {
+pub fn advance_database_epoch(conn: &mut Connection, nonce: &str) -> Result<u64, StateStoreError> {
     let now = current_timestamp_rfc3339();
     conn.execute(
         "UPDATE database_epoch SET epoch_counter = epoch_counter + 1, epoch_nonce = ?1, updated_at = ?2 WHERE id = 1",

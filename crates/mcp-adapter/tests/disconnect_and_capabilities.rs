@@ -1,3 +1,4 @@
+#![allow(unused)]
 use domain::{BatchId, ClientRequestId, ProjectId, WorkspaceId};
 use mcp_adapter::capabilities::CapabilityRegistry;
 use mcp_adapter::client::AgentClient;
@@ -72,20 +73,33 @@ fn test_disconnect_survival_and_eof() {
     let endpoint_clone = endpoint_name.clone();
     let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
         coordinator.clone(),
+        endpoint_clone.clone(),
     ));
     let dispatcher_clone = dispatcher.clone();
 
+    let coordinator_for_server = coordinator.clone();
     let server_handle = thread::spawn(move || {
+        let coordinator = coordinator_for_server;
         #[cfg(windows)]
         {
             use daemon::ipc::endpoint_windows::WindowsPipeServer;
             let pipe_server = WindowsPipeServer::new(&endpoint_clone).unwrap();
             if let Ok(mut stream) = pipe_server.accept() {
-                dispatcher_clone.serve_connection(&mut stream);
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(stream.identity().clone());
+                d.serve_connection(&mut stream);
                 stream.disconnect();
             }
             if let Ok(mut stream) = pipe_server.accept() {
-                dispatcher_clone.serve_connection(&mut stream);
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(stream.identity().clone());
+                d.serve_connection(&mut stream);
                 stream.disconnect();
             }
         }
@@ -93,11 +107,21 @@ fn test_disconnect_survival_and_eof() {
         {
             use daemon::ipc::endpoint_linux::LinuxUnixServer;
             let unix_server = LinuxUnixServer::new(&endpoint_clone).unwrap();
-            if let Ok((stream, _)) = unix_server.accept() {
-                dispatcher_clone.serve_connection(stream);
+            if let Ok((stream, identity)) = unix_server.accept() {
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(identity);
+                d.serve_connection(stream);
             }
-            if let Ok((stream, _)) = unix_server.accept() {
-                dispatcher_clone.serve_connection(stream);
+            if let Ok((stream, identity)) = unix_server.accept() {
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(identity);
+                d.serve_connection(stream);
             }
         }
     });
@@ -223,20 +247,33 @@ fn test_disconnect_while_long_running_worker_executes_acceptance() {
     let endpoint_clone = endpoint_name.clone();
     let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
         coordinator.clone(),
+        endpoint_clone.clone(),
     ));
     let dispatcher_clone = dispatcher.clone();
 
+    let coordinator_for_server = coordinator.clone();
     let server_handle = thread::spawn(move || {
+        let coordinator = coordinator_for_server;
         #[cfg(windows)]
         {
             use daemon::ipc::endpoint_windows::WindowsPipeServer;
             let pipe_server = WindowsPipeServer::new(&endpoint_clone).unwrap();
             if let Ok(mut stream) = pipe_server.accept() {
-                dispatcher_clone.serve_connection(&mut stream);
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(stream.identity().clone());
+                d.serve_connection(&mut stream);
                 stream.disconnect();
             }
             if let Ok(mut stream) = pipe_server.accept() {
-                dispatcher_clone.serve_connection(&mut stream);
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(stream.identity().clone());
+                d.serve_connection(&mut stream);
                 stream.disconnect();
             }
         }
@@ -244,11 +281,21 @@ fn test_disconnect_while_long_running_worker_executes_acceptance() {
         {
             use daemon::ipc::endpoint_linux::LinuxUnixServer;
             let unix_server = LinuxUnixServer::new(&endpoint_clone).unwrap();
-            if let Ok((stream, _)) = unix_server.accept() {
-                dispatcher_clone.serve_connection(stream);
+            if let Ok((stream, identity)) = unix_server.accept() {
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(identity);
+                d.serve_connection(stream);
             }
-            if let Ok((stream, _)) = unix_server.accept() {
-                dispatcher_clone.serve_connection(stream);
+            if let Ok((stream, identity)) = unix_server.accept() {
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(identity);
+                d.serve_connection(stream);
             }
         }
     });
@@ -402,21 +449,34 @@ fn test_idempotent_retry_with_same_client_request_id_acceptance() {
     let endpoint_clone = endpoint_name.clone();
     let dispatcher = Arc::new(daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
         coordinator.clone(),
+        endpoint_clone.clone(),
     ));
     let dispatcher_clone = dispatcher.clone();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+    let coordinator_for_server = coordinator.clone();
     let server_handle = thread::spawn(move || {
+        let coordinator = coordinator_for_server;
         #[cfg(windows)]
         {
             use daemon::ipc::endpoint_windows::WindowsPipeServer;
             let pipe_server = WindowsPipeServer::new(&endpoint_clone).unwrap();
             ready_tx.send(()).unwrap();
             if let Ok(mut stream) = pipe_server.accept() {
-                dispatcher_clone.serve_connection(&mut stream);
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(stream.identity().clone());
+                d.serve_connection(&mut stream);
                 stream.disconnect();
             }
             if let Ok(mut stream) = pipe_server.accept() {
-                dispatcher_clone.serve_connection(&mut stream);
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(stream.identity().clone());
+                d.serve_connection(&mut stream);
                 stream.disconnect();
             }
         }
@@ -425,11 +485,21 @@ fn test_idempotent_retry_with_same_client_request_id_acceptance() {
             use daemon::ipc::endpoint_linux::LinuxUnixServer;
             let unix_server = LinuxUnixServer::new(&endpoint_clone).unwrap();
             ready_tx.send(()).unwrap();
-            if let Ok((stream, _)) = unix_server.accept() {
-                dispatcher_clone.serve_connection(stream);
+            if let Ok((stream, identity)) = unix_server.accept() {
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(identity);
+                d.serve_connection(stream);
             }
-            if let Ok((stream, _)) = unix_server.accept() {
-                dispatcher_clone.serve_connection(stream);
+            if let Ok((stream, identity)) = unix_server.accept() {
+                let d = daemon::ipc::agent_dispatcher::AgentRpcDispatcher::new(
+                    coordinator.clone(),
+                    endpoint_clone.clone(),
+                )
+                .with_peer_identity(identity);
+                d.serve_connection(stream);
             }
         }
     });

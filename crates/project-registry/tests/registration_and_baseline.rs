@@ -1,5 +1,4 @@
 use content_store::{BlobStore, QuotaConfig, QuotaManager};
-use domain::SecurityGrade;
 use project_registry::{
     BaselineBounds, BaselineCaptureEngine, BaselineError, ProjectRegistryService,
 };
@@ -188,7 +187,7 @@ fn test_ae2_baseline_capture_dirty_and_untracked_files_reconstructible() {
     drop(state_writer);
 
     // Re-instantiate a fresh StateStoreWriter instance pointing to the exact same SQLite database file
-    let restarted_writer =
+    let _restarted_writer =
         Arc::new(StateStoreWriter::new(db_tmp.path(), hmac_key.clone()).unwrap());
     let restarted_reader = rusqlite::Connection::open(db_tmp.path()).unwrap();
 
@@ -399,7 +398,7 @@ fn test_atomic_baseline_creation_failure_leaves_no_partial_batch() {
 
     let state_writer = Arc::new(StateStoreWriter::new(db_tmp.path(), hmac_key).unwrap());
     let registry_service = ProjectRegistryService::new(state_writer.clone());
-    let (proj_id, workspace) = registry_service
+    let (proj_id, _workspace) = registry_service
         .register_project("Atomic Rollback Test", repo_tmp.path())
         .unwrap();
 
