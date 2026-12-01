@@ -33,7 +33,15 @@ impl ControlUiServer {
         control_client: Arc<ControlClient>,
         session_token: impl Into<String>,
     ) -> std::io::Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
+        Self::new_on_port(control_client, session_token, 0)
+    }
+
+    pub fn new_on_port(
+        control_client: Arc<ControlClient>,
+        session_token: impl Into<String>,
+        bind_port: u16,
+    ) -> std::io::Result<Self> {
+        let listener = TcpListener::bind(format!("127.0.0.1:{bind_port}"))?;
         let port = listener.local_addr()?.port();
         let security = SecurityPolicy::new(session_token).with_port(port);
 
@@ -212,7 +220,12 @@ fn handle_http_connection(
     }
 
     if method == "GET" && path.starts_with("/api/storage") {
-        handle_storage_view(stream);
+        handle_storage_view(stream, control_client);
+        return;
+    }
+
+    if method == "GET" && path == "/api/batches" {
+        handle_batches_view(stream, control_client);
         return;
     }
 
@@ -222,7 +235,7 @@ fn handle_http_connection(
     }
 
     if method == "GET" && path.starts_with("/api/approvals/batch/") {
-        handle_batch_approval_view(stream, path, artifacts);
+        handle_batch_approval_view(stream, path, control_client, artifacts);
         return;
     }
 
@@ -262,11 +275,41 @@ fn handle_events_stream(stream: &mut TcpStream, subscribers: &Arc<Mutex<Vec<Send
     }
 }
 
-fn handle_storage_view(stream: &mut TcpStream) {
-    let view =
-        StorageVisualizer::compute_view(500 * 1024 * 1024, 850 * 1024 * 1024, 1024 * 1024 * 1024);
+fn handle_storage_view(stream: &mut TcpStream, control_client: &ControlClient) {
+    let view = match control_client.storage_status() {
+        Ok(val) => {
+            let used = val["used_bytes"].as_u64().unwrap_or(0);
+            let soft = val["soft_limit_bytes"]
+                .as_u64()
+                .unwrap_or(8 * 1024 * 1024 * 1024);
+            let hard = val["hard_limit_bytes"]
+                .as_u64()
+                .unwrap_or(10 * 1024 * 1024 * 1024);
+            StorageVisualizer::compute_view(used, soft, hard)
+        }
+        Err(_) => {
+            StorageVisualizer::compute_view(0, 8 * 1024 * 1024 * 1024, 10 * 1024 * 1024 * 1024)
+        }
+    };
     let body_json = serde_json::to_string(&view).unwrap_or_default();
     send_http_response(stream, 200, "application/json", &body_json);
+}
+
+fn handle_batches_view(stream: &mut TcpStream, control_client: &ControlClient) {
+    match control_client.list_batches(None) {
+        Ok(batches) => {
+            let body_json = serde_json::to_string(&batches).unwrap_or_else(|_| "[]".to_string());
+            send_http_response(stream, 200, "application/json", &body_json);
+        }
+        Err(e) => {
+            send_http_response(
+                stream,
+                500,
+                "application/json",
+                &serde_json::json!({ "error": e.to_string() }).to_string(),
+            );
+        }
+    }
 }
 
 fn handle_trace_view(
@@ -305,14 +348,26 @@ fn handle_trace_view(
 fn handle_batch_approval_view(
     stream: &mut TcpStream,
     path: &str,
+    control_client: &ControlClient,
     artifacts: &Arc<Mutex<HashMap<String, CanonicalReviewArtifact>>>,
 ) {
     let batch_id_str = path
         .strip_prefix("/api/approvals/batch/")
         .unwrap_or_default();
-    let artifact_opt = artifacts.lock().get(batch_id_str).cloned();
+    let artifact_opt = artifacts.lock().get(batch_id_str).cloned().or_else(|| {
+        let b_uuid = uuid::Uuid::parse_str(batch_id_str).ok()?;
+        let batch_id = BatchId::from_uuid(b_uuid);
+        let (art, _) = control_client
+            .get_review_artifact(ProjectId::new_v7(), batch_id)
+            .ok()?;
+        artifacts
+            .lock()
+            .insert(batch_id_str.to_string(), art.clone());
+        Some(art)
+    });
     if let Some(artifact) = artifact_opt {
-        let view = ApprovalVisualizer::prepare_view(&artifact, "manifest-digest-live", 3600);
+        let digest = artifact.compute_artifact_digest();
+        let view = ApprovalVisualizer::prepare_view(&artifact, &digest, 3600);
         let body_json = serde_json::to_string(&view).unwrap_or_default();
         send_http_response(stream, 200, "application/json", &body_json);
         return;

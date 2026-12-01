@@ -18,7 +18,9 @@ state-store = { path = "../state-store" }
 publisher = { path = "../publisher" }
 config = { path = "../config" }
 mcp-adapter = { path = "../mcp-adapter" }
+control-ui = { path = "../control-ui" }
 toml = { workspace = true }
+tokio = { workspace = true, features = ["rt", "signal"] }
 clap = { version = "4.5", features = ["derive"] }
 thiserror.workspace = true
 serde.workspace = true

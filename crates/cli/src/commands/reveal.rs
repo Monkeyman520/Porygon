@@ -1,7 +1,97 @@
 use crate::client::ControlClient;
 use sha2::{Digest, Sha256};
-use std::io::Write;
+use std::io::{self, Write};
+use std::path::PathBuf;
 use thiserror::Error;
+
+#[derive(Debug, clap::Args)]
+pub struct RevealArgs {
+    #[arg(long)]
+    pub project_id: uuid::Uuid,
+    #[arg(long)]
+    pub batch_id: Option<uuid::Uuid>,
+    #[arg(long)]
+    pub blob_digest: Option<String>,
+    #[arg(long)]
+    pub path: Option<String>,
+    /// Optional output file path for raw bytes (defaults to terminal-safe stdout)
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+    /// Confirm user presence non-interactively (for scripted/test runs)
+    #[arg(long, default_value_t = false)]
+    pub yes: bool,
+    #[arg(long)]
+    pub control_endpoint: Option<String>,
+    #[arg(long, default_value = "control-operator")]
+    pub principal: String,
+}
+
+impl RevealArgs {
+    pub fn run(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let confirmed = if self.yes {
+            true
+        } else {
+            eprint!("Confirm unredacted secret reveal? [y/N]: ");
+            io::stderr().flush()?;
+            let mut input = String::new();
+            io::stdin().read_line(&mut input)?;
+            let t = input.trim().to_ascii_lowercase();
+            t == "y" || t == "yes"
+        };
+        if !confirmed {
+            return Err(Box::new(RevealError::UserPresenceRequired));
+        }
+
+        let endpoint = self
+            .control_endpoint
+            .clone()
+            .or_else(|| std::env::var("PORYGON_CONTROL_ENDPOINT").ok())
+            .unwrap_or_else(crate::commands::project::default_control_endpoint);
+        let client = ControlClient::new(&endpoint, &self.principal);
+        let destination_sink = self
+            .out
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "stdout".to_string());
+
+        let (bytes, sha256, audit_event_id) = client.reveal_secret(
+            domain::ProjectId::from_uuid(self.project_id),
+            self.batch_id.map(domain::BatchId::from_uuid),
+            self.blob_digest.as_deref(),
+            self.path.as_deref(),
+            &destination_sink,
+            confirmed,
+        )?;
+
+        if let Some(ref out_path) = self.out {
+            let file = std::fs::File::create(out_path)?;
+            let _ = RevealCommand::reveal_to_sink(
+                &client,
+                self.blob_digest
+                    .as_deref()
+                    .or(self.path.as_deref())
+                    .unwrap_or("secret"),
+                &bytes,
+                &destination_sink,
+                confirmed,
+                file,
+            )?;
+            println!(
+                "{}",
+                serde_json::json!({
+                    "revealed_to": out_path.to_string_lossy(),
+                    "secret_sha256": sha256,
+                    "audit_event_id": audit_event_id,
+                })
+            );
+        } else {
+            let safe = crate::render::escape_terminal_string(&String::from_utf8_lossy(&bytes));
+            println!("{safe}");
+            eprintln!("[reveal] audit_event_id={audit_event_id} sha256={sha256}");
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum RevealError {

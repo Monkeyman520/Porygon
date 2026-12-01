@@ -1,13 +1,21 @@
 pub mod approval;
 pub mod backup;
+pub mod daemon;
+pub mod gc;
 pub mod mcp;
 pub mod project;
 pub mod query;
 pub mod reveal;
+pub mod service;
+pub mod ui;
 
 pub use approval::*;
 pub use backup::*;
+pub use daemon::*;
+pub use gc::*;
 pub use mcp::*;
 pub use project::*;
 pub use query::*;
 pub use reveal::*;
+pub use service::*;
+pub use ui::*;
