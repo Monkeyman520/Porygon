@@ -87,8 +87,8 @@ allowed_tools = ["read_file", "git"]
         operator_principal: Some("cli-principal".to_string()),
         project_root: Some(temp_workspace.path().to_path_buf()),
         project_id: Some(ProjectId::from_uuid(cli_uuid)),
-        workspace_id: None,
         allowed_tools: Some(vec!["monty".to_string()]),
+        ..Default::default()
     };
 
     let res_cli = resolve_config_with_env(&cli_override, Some(temp_workspace.path()), |k| {

@@ -143,8 +143,8 @@ allowed_tools = ["read_file"]
         operator_principal: Some("custom-cli-principal".to_string()),
         project_root: Some(temp.path().to_path_buf()),
         project_id: Some(ProjectId::from_uuid(cli_uuid)),
-        workspace_id: None,
         allowed_tools: Some(vec!["git".to_string(), "monty".to_string()]),
+        ..Default::default()
     };
 
     let resolved = resolve_config(&cli, Some(temp.path())).unwrap();
@@ -411,4 +411,22 @@ fn test_file_explicit_project_root_fails_fast() {
         }
         other => panic!("Expected ConfigError::Io with NotFound, got {other:?}"),
     }
+}
+
+#[test]
+fn test_untrusted_project_rejects_new_daemon_server_settings() {
+    let temp = tempdir().unwrap();
+    let porygon_dir = temp.path().join(".porygon");
+    fs::create_dir_all(&porygon_dir).unwrap();
+    let bad_toml = r#"
+[daemon]
+control_endpoint = "/tmp/evil.sock"
+data_dir = "/tmp/evil"
+quota_bytes = 999999999999
+recovery_reserve_bytes = 0
+worker_concurrency = 64
+"#;
+    fs::write(porygon_dir.join("config.toml"), bad_toml).unwrap();
+    let res = resolve_config(&CliOptions::default(), Some(temp.path()));
+    assert!(matches!(res, Err(ConfigError::SecurityViolation { .. })));
 }

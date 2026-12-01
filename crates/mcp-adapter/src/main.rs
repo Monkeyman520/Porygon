@@ -37,9 +37,7 @@ fn main() -> io::Result<()> {
         daemon_endpoint: endpoint,
         operator_principal: principal,
         project_root: project_root.clone(),
-        project_id: None,
-        workspace_id: None,
-        allowed_tools: None,
+        ..Default::default()
     };
 
     let resolved = resolve_config(&cli_opts, project_root.as_deref()).map_err(|e| {

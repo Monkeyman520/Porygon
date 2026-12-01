@@ -4,7 +4,9 @@ use crate::paths::{
 };
 use crate::schema::{
     CliOptions, GlobalConfig, ProjectConfig, ResolvedConfig, default_allowed_tools,
-    default_daemon_endpoint, default_operator_principal,
+    default_control_endpoint, default_daemon_endpoint, default_data_dir,
+    default_operator_principal, default_quota_bytes, default_recovery_reserve_bytes,
+    default_ui_port, default_worker_concurrency,
 };
 use crate::validation::{parse_global_config, validate_and_parse_project_config};
 use domain::{ProjectId, WorkspaceId};
@@ -98,6 +100,47 @@ where
         .or_else(|| global_config.daemon.endpoint.clone())
         .unwrap_or_else(default_daemon_endpoint);
 
+    // Server-side trusted daemon fields (strictly CLI > Env > Global > Default; NEVER from untrusted ProjectConfig)
+    let control_endpoint = cli
+        .control_endpoint
+        .clone()
+        .or_else(|| env_lookup("PORYGON_CONTROL_ENDPOINT"))
+        .or_else(|| global_config.daemon.control_endpoint.clone())
+        .unwrap_or_else(default_control_endpoint);
+
+    let data_dir = cli
+        .data_dir
+        .clone()
+        .or_else(|| env_lookup("PORYGON_DATA_DIR").map(std::path::PathBuf::from))
+        .or_else(|| global_config.daemon.data_dir.clone())
+        .unwrap_or_else(default_data_dir);
+
+    let quota_bytes = cli
+        .quota_bytes
+        .or_else(|| env_lookup("PORYGON_QUOTA_BYTES").and_then(|v| v.parse::<u64>().ok()))
+        .or(global_config.daemon.quota_bytes)
+        .unwrap_or_else(default_quota_bytes);
+
+    let recovery_reserve_bytes = cli
+        .recovery_reserve_bytes
+        .or_else(|| {
+            env_lookup("PORYGON_RECOVERY_RESERVE_BYTES").and_then(|v| v.parse::<u64>().ok())
+        })
+        .or(global_config.daemon.recovery_reserve_bytes)
+        .unwrap_or_else(default_recovery_reserve_bytes);
+
+    let worker_concurrency = cli
+        .worker_concurrency
+        .or_else(|| env_lookup("PORYGON_WORKER_CONCURRENCY").and_then(|v| v.parse::<usize>().ok()))
+        .or(global_config.daemon.worker_concurrency)
+        .unwrap_or_else(default_worker_concurrency);
+
+    let ui_port = cli
+        .ui_port
+        .or_else(|| env_lookup("PORYGON_UI_PORT").and_then(|v| v.parse::<u16>().ok()))
+        .or(global_config.daemon.ui_port)
+        .unwrap_or_else(default_ui_port);
+
     // Field: operator_principal
     let operator_principal = cli
         .operator_principal
@@ -158,6 +201,12 @@ where
 
     Ok(ResolvedConfig {
         daemon_endpoint,
+        control_endpoint,
+        data_dir,
+        quota_bytes,
+        recovery_reserve_bytes,
+        worker_concurrency,
+        ui_port,
         operator_principal,
         project_id,
         workspace_id,

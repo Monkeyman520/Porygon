@@ -19,6 +19,7 @@ pub use paths::{
 pub use schema::{
     CliOptions, DaemonConfig, GlobalConfig, GlobalMcpConfig, ProjectConfig, ProjectMcpConfig,
     ProjectMetaConfig, ResolvedConfig, default_allowed_tools, default_control_endpoint,
-    default_daemon_endpoint, default_operator_principal,
+    default_daemon_endpoint, default_data_dir, default_operator_principal, default_quota_bytes,
+    default_recovery_reserve_bytes, default_ui_port, default_worker_concurrency,
 };
 pub use validation::{parse_global_config, validate_and_parse_project_config};
