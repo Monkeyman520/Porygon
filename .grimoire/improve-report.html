@@ -1,354 +1,192 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Grimoire Improve — Structural Quality Audit</title>
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-  <script>mermaid.initialize({ startOnLoad: true, theme: 'neutral' });</script>
+  <title>Grimoire Improve — 目标 vs 实现现状审计</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 960px; margin: auto; padding: 2.5rem 2rem; color: #1a1a1a; line-height: 1.6; }
-    h1 { font-size: 2rem; border-bottom: 2px solid #eaeaea; padding-bottom: 0.75rem; margin-bottom: 0.5rem; }
-    h2 { font-size: 1.35rem; margin-top: 1.5rem; color: #111; }
-    h3 { font-size: 1.05rem; margin-top: 1.25rem; color: #333; }
-    h4 { font-size: 0.95rem; margin: 0.5rem 0; color: #555; text-transform: uppercase; letter-spacing: 0.05em; }
-    .meta { color: #555; font-size: 0.95rem; margin-bottom: 2rem; background: #f8f9fa; padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid #e9ecef; }
-    .meta strong { color: #000; }
-    .finding { border: 1px solid #e1e4e8; border-radius: 8px; padding: 1.75rem; margin: 2rem 0; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
-    .finding-header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #f0f0f0; padding-bottom: 0.75rem; margin-bottom: 1rem; }
-    .priority-tag { background: #0969da; color: #fff; padding: 0.25rem 0.6rem; border-radius: 12px; font-size: 0.8rem; font-weight: 600; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; max-width: 960px; margin: auto; padding: 2.5rem 2rem; color: #1a1a1a; line-height: 1.65; }
+    h1 { font-size: 1.85rem; border-bottom: 2px solid #eaeaea; padding-bottom: 0.75rem; margin-bottom: 0.5rem; }
+    h2 { font-size: 1.25rem; margin-top: 0; color: #111; }
+    h3 { font-size: 1.02rem; margin-top: 1.15rem; color: #333; }
+    .meta { color: #555; font-size: 0.95rem; margin-bottom: 1.75rem; background: #f8f9fa; padding: 0.85rem 1rem; border-radius: 6px; border: 1px solid #e9ecef; }
+    .finding { border: 1px solid #e1e4e8; border-radius: 8px; padding: 1.5rem 1.6rem; margin: 1.5rem 0; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+    .finding-header { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; border-bottom: 1px solid #f0f0f0; padding-bottom: 0.65rem; margin-bottom: 0.9rem; }
+    .priority-tag { background: #cf222e; color: #fff; padding: 0.2rem 0.55rem; border-radius: 12px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+    .priority-tag.p2 { background: #9a6700; }
+    .priority-tag.p3 { background: #0969da; }
     .field-label { font-weight: 600; color: #444; }
-    pre { overflow-x: auto; background: #f6f8fa; padding: 1rem; border-radius: 6px; border: 1px solid #e1e4e8; font-size: 0.85rem; font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
-    .diagrams { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1.5rem 0; }
-    .diagram-pane { background: #fafbfc; border: 1px solid #e1e4e8; border-radius: 6px; padding: 1rem; }
-    .deferred { margin-top: 3rem; padding: 1.5rem; background: #fbfbfb; border: 1px solid #e1e4e8; border-radius: 8px; }
-    .deferred-item { margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid #eee; }
-    .deferred-item:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+    ul { padding-left: 1.2rem; }
+    li { margin: 0.3rem 0; }
+    pre { overflow-x: auto; background: #f6f8fa; padding: 0.9rem 1rem; border-radius: 6px; border: 1px solid #e1e4e8; font-size: 0.82rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.88em; background: #f3f4f6; padding: 0.05em 0.3em; border-radius: 3px; }
+    pre code { background: transparent; padding: 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin: 0.75rem 0; }
+    th, td { border: 1px solid #e1e4e8; padding: 0.45rem 0.6rem; text-align: left; vertical-align: top; }
+    th { background: #f6f8fa; }
+    .deferred { margin-top: 2.5rem; padding: 1.35rem 1.5rem; background: #fbfbfb; border: 1px solid #e1e4e8; border-radius: 8px; }
+    .deferred h2 { font-size: 1.1rem; margin-bottom: 0.75rem; }
+    .ok { color: #1a7f37; font-weight: 600; }
+    .bad { color: #cf222e; font-weight: 600; }
+    .warn { color: #9a6700; font-weight: 600; }
   </style>
 </head>
 <body>
-  <h1>Grimoire Improve — Structural Quality Audit</h1>
+  <h1>Grimoire Improve — 目标 vs 实现现状审计</h1>
   <p class="meta">
-    <strong>Scope:</strong> Workspace repository audit (20 crates, ~15,000 LOC, 126 verified passing integration and unit tests).<br>
-    <strong>Findings Overview:</strong> 8 code-remediated (5 emphasized, 3 lightweight), 1 evaluated/retained. Total discovered: 9.
+    <strong>范围：</strong>对照 <code>docs/unified-durable-tool-runtime-architecture-spec.md</code> 与 <code>docs/unified-tool-runtime-plan.md</code>（R1–R28 / KTD1–KTD20 / U1–U10），审计当前 22 个 crate、tests 套件与票据状态。<br>
+    <strong>发现统计：</strong>共 14 项；强调 5 项（P1–P5），汇总/延后 9 项。<br>
+    <strong>总体判断：</strong>基础设施 crate 中段实现真实存在（domain 状态机、SQLite writer actor、跨库线性化形状、Windows 句柄隔离、Git 锁定骨架、publish journal、conformance 测试），但 <strong>规格中的安全边界、应用层架构与发布门禁尚未达到 DoD</strong>。当前不能声称 “role-separated / OS-sandboxed / fail-closed human-only” 等强保证。
   </p>
 
-  <!-- Finding 1 -->
+  <!-- P1 -->
   <section class="finding">
     <div class="finding-header">
-      <h2>1. Responsibility Concentration & Leaked Actor Internals in State Store</h2>
-      <span class="priority-tag" style="background: #1a7f37;">Priority 1 &bull; RESOLVED</span>
+      <h2>P1. 角色隔离不是 OS 强制边界，而是客户端自签 token</h2>
+      <span class="priority-tag">优先 1 · Critical · 置信度 高</span>
     </div>
-    <p><span class="field-label">Location:</span> <code>crates/state-store/src/actor.rs:49-140, 141-657, 659-1270</code>, <code>crates/state-store/src/lib.rs:12</code></p>
-    <p><span class="field-label">Confidence:</span> 95% (Verified via symbol references and module re-exports)</p>
-
-    <h3>Evidence and impact (Remediated)</h3>
-    <p>
-      <em>Prior to remediation:</em> <code>crates/state-store/src/actor.rs</code> (1,270 LOC) concentrated four distinct architectural roles in a single file:
-    </p>
-    <ol>
-      <li><strong>Actor Protocol Definition:</strong> The 16-variant <code>DbCommand</code> enum (lines 49-140) defines the internal message-passing protocol including <code>std::sync::mpsc::Sender</code> reply channels.</li>
-      <li><strong>Public API Surface Exposure:</strong> <code>crates/state-store/src/lib.rs</code> executes <code>pub use actor::*;</code>, which exposes the internal <code>DbCommand</code> enum and its channel definitions on the public crate API surface, expanding the public interface beyond what external callers need to interact with.</li>
-      <li><strong>Writer Client & Mixed Reader:</strong> <code>StateStoreWriter</code> (lines 141-657) manages background worker thread lifecycle and channel dispatch, but also defines ad-hoc read query methods (<code>get_operation</code>, <code>get_batch</code>, <code>get_database_epoch</code>) that open short-lived read connections on every call and manually parse raw rows.</li>
-      <li><strong>Monolithic Writer Loop:</strong> <code>run_writer_loop</code> (lines 659-1270) spans 611 lines in a single match block containing inline SQL execution, transaction management, and hashing logic across all domain entities.</li>
-    </ol>
-
-    <pre><code>// Prior to remediation in crates/state-store:
-// 1. crates/state-store/src/lib.rs:12 re-exported actor internals:
-pub mod actor;
-pub use actor::*; // Exposed DbCommand to all downstream consumers
-
-// 2. crates/state-store/src/actor.rs:454 mixed ad-hoc read queries onto writer handle:
-pub fn get_operation(&self, operation_id: OperationId) -> Result&lt;Option&lt;OperationRecord&gt;, StateStoreError&gt; {
-    let conn = self.open_reader()?;
-    // ... manual statement preparation and row mapping ...
-}</code></pre>
-
-    <div class="diagrams">
-      <div class="diagram-pane">
-        <h4>Before: Concentrated Actor & Exposed Protocol</h4>
-        <div class="mermaid">
-graph TD
-    CLI[Consumers] -->|calls methods| SSW[StateStoreWriter]
-    CLI -.->|exposed| CMD[DbCommand Enum]
-    SSW -->|sends| CMD
-    CMD -->|processed by| LOOP[run_writer_loop: 611 LOC]
-    LOOP -->|inline SQL for all tables| DB[(SQLite DB)]
-        </div>
-      </div>
-      <div class="diagram-pane">
-        <h4>After: Cohesive Repositories & Encapsulated Actor</h4>
-        <div class="mermaid">
-graph TD
-    CLI[Consumers] -->|write ops| SSW[StateStoreWriter]
-    CLI -->|read queries| SSR[StateStoreReader]
-    SSW -->|private commands| ACTOR[Writer Thread]
-    ACTOR -->|delegates to| REPO[Domain Handlers]
-    REPO -->|exclusive writes| DB[(SQLite DB)]
-    SSR -->|read queries| DB
-        </div>
-      </div>
-    </div>
-
-    <h3>Resolution</h3>
-    <p>
-      Extracted <code>StateStoreReader</code> query repository with typed queries, made <code>open_connection</code> private, restricted <code>DbCommand</code> to <code>pub(crate)</code>, made <code>actor</code> and <code>handlers</code> private modules in <code>lib.rs</code>, and decomposed <code>run_writer_loop</code> into focused domain handler functions.
-    </p>
-
-    <h3>Expected benefit</h3>
-    <p>
-      Provides a clean, intention-revealing public API for <code>state-store</code>, encapsulates internal actor framing, and separates write synchronization from read query projection.
-    </p>
-  </section>
-
-  <!-- Finding 2 -->
-  <section class="finding">
-    <div class="finding-header">
-      <h2>2. Monolithic Multi-Responsibility Procedure in PublishEngine::publish_batch</h2>
-      <span class="priority-tag" style="background: #1a7f37;">Priority 2 &bull; RESOLVED</span>
-    </div>
-    <p><span class="field-label">Location:</span> <code>crates/publisher/src/engine.rs:78-215</code></p>
-    <p><span class="field-label">Confidence:</span> 95% (Verified via code flow and responsibility boundaries)</p>
-
-    <h3>Evidence and impact (Remediated)</h3>
-    <p>
-      <em>Prior to remediation:</em> <code>PublishEngine::publish_batch</code> spanned 138 lines and orchestrated the entire transaction publishing pipeline in a single procedural method. It directly interleaved eight separate responsibilities:
-    </p>
-    <ol>
-      <li><strong>Approval Verification:</strong> Computed artifact digest and called <code>approval.validate(...)</code>.</li>
-      <li><strong>Pre-Publish Conflict Hashing:</strong> Walked live workspace paths, computed SHA-256 hashes of live files, and marked batches conflicted if drift occurred.</li>
-      <li><strong>Legacy Journal Initiation:</strong> Called unversioned <code>PublishJournal::init</code> and logged <code>START_PUBLISH</code> barrier.</li>
-      <li><strong>Staging & Decryption:</strong> Generated backup and temporary paths, decrypted replacement blobs, wrote scratch files, and recorded journal rows.</li>
-      <li><strong>Filesystem Replacement:</strong> Executed atomic file replacement or deletion with preimage backups.</li>
-      <li><strong>Fault Injection Points:</strong> Injected process exits before and after the commit barrier.</li>
-      <li><strong>Normative Commit Barrier:</strong> Recorded the irrevocable <code>COMMIT_DECIDED</code> barrier.</li>
-      <li><strong>State Finalization & Cleanup:</strong> Transitioned batch state to <code>Published</code> and deleted scratch files.</li>
-    </ol>
-
-    <pre><code>// crates/publisher/src/engine.rs:78
-pub fn publish_batch(
-    &self,
-    db_conn: &Connection,
-    artifact: &CanonicalReviewArtifact,
-    approval: &HumanApprovalRecord,
-    baseline_hashes: &[(PathBuf, String)],
-) -> Result&lt;(), PublishError&gt; {
-    // 138 lines performing approval checks, conflict detection, blob decryption,
-    // disk writes, atomic file replacements, journal barriers, and cleanup...
-}</code></pre>
-
-    <div class="diagrams">
-      <div class="diagram-pane">
-        <h4>Before: Single 138-Line Method</h4>
-        <div class="mermaid">
-graph TD
-    PB[publish_batch] -->|1. check| APPR[Approval]
-    PB -->|2. hash| CONF[Conflict Check]
-    PB -->|3. decrypt| BLOB[Blob Staging]
-    PB -->|4. swap| FS[Atomic Replace]
-    PB -->|5. barrier| JRNL[COMMIT_DECIDED]
-    PB -->|6. cleanup| CLN[Scratch Cleanup]
-        </div>
-      </div>
-      <div class="diagram-pane">
-        <h4>After: Named Pipeline Stages</h4>
-        <div class="mermaid">
-graph TD
-    PE[PublishEngine] --> CHK[ConflictChecker]
-    PE --> STG[StagingPlanner]
-    PE --> SWP[FilesystemReplacer]
-    PE --> BAR[JournalBarrierLogger]
-        </div>
-      </div>
-    </div>
-
-    <h3>Resolution</h3>
-    <p>
-      Refactored <code>publish_batch</code> into five focused private stage methods (<code>validate_approval</code>, <code>detect_pre_publish_conflicts</code>, <code>stage_replacement_files</code>, <code>apply_file_replacements</code>, <code>cleanup_staging_files</code>) and introduced the <code>StagedPublishItem</code> pipeline data structure, while preserving the exact transaction sequence and <code>COMMIT_DECIDED</code> recovery barrier.
-    </p>
-
-    <h3>Expected benefit</h3>
-    <p>
-      Significantly improves readability and unit testability of individual recovery and conflict edge cases without altering the observable publishing semantics or barrier contracts.
-    </p>
-  </section>
-
-  <!-- Finding 3 -->
-  <section class="finding">
-    <div class="finding-header">
-      <h2>3. Architectural Boundary Leak in Control UI (Direct DB & Projector Access)</h2>
-      <span class="priority-tag" style="background: #1a7f37;">Priority 3 &bull; RESOLVED</span>
-    </div>
-    <p><span class="field-label">Location:</span> <code>crates/control-ui/src/app.rs:251-265</code> and <code>crates/control-ui/src/app.rs:18-31, 151-418</code></p>
-    <p><span class="field-label">Confidence:</span> 90% (Verified via endpoint implementation and struct references)</p>
-
-    <h3>Evidence and impact (Remediated)</h3>
-    <p>
-      <em>Prior to remediation:</em> <code>ControlUiServer</code> was documented as bridging user actions exclusively through the <code>ControlClient</code> via the Trusted Control IPC endpoint (Spec §18, §21.2). For approvals (<code>/api/approvals/submit</code>), it adhered to this design by invoking <code>control_client.submit_control_approval(...)</code>.
-    </p>
-    <p>
-      However, the trace viewer endpoint (<code>/api/trace/:id</code>, lines 251-265) diverges from this documented interface contract. Instead of querying trace data through <code>ControlClient</code>, it reaches directly into <code>coordinator.state_writer().open_reader()</code> to obtain a raw SQLite connection and invokes <code>state_store::CausalTraceProjector::query_batch_trace(&reader, batch_id)</code>. While <code>ControlUiServer</code> may intentionally be run embedded alongside the coordinator on loopback, mixing direct database projection queries with IPC-bridged approval mutations creates an inconsistent architectural boundary.
-    </p>
-    <p>
-      Additionally, <code>crates/control-ui/src/app.rs</code> (448 LOC) acts as a monolithic controller combining TCP server lifecycle, raw HTTP/1.1 wire parsing, security headers/CSRF checks, SSE subscriber fan-out, artifact state management, and approval routing.
-    </p>
-
-    <pre><code>// Prior to remediation in crates/control-ui/src/app.rs:
-// Direct in-process SQLite reader access instead of ControlClient IPC:
-if method == "GET" && path.starts_with("/api/trace/") {
-    if let Ok(reader) = coordinator.state_writer().open_reader() {
-        if let Ok(trace) = state_store::CausalTraceProjector::query_batch_trace(&reader, batch_id) { ... }
-    }
-}</code></pre>
-
-    <div class="diagrams">
-      <div class="diagram-pane">
-        <h4>Before: Mixed In-Process & IPC Boundary</h4>
-        <div class="mermaid">
-graph LR
-    CUI[ControlUiServer] -->|IPC: submit approval| CTL[Control IPC Endpoint]
-    CUI -->|direct access: query trace| DB[(SQLite Connection)]
-        </div>
-      </div>
-      <div class="diagram-pane">
-        <h4>After: Uniform Control Client Boundary</h4>
-        <div class="mermaid">
-graph LR
-    CUI[ControlUiServer] -->|IPC: submit approval| CC[ControlClient]
-    CUI -->|IPC: query trace projection| CC
-    CC -->|Named Pipe / Unix Socket| DAEMON[Daemon Endpoint]
-        </div>
-      </div>
-    </div>
-
-    <h3>Resolution</h3>
-    <p>
-      Added <code>query_batch_trace</code> to the Control IPC endpoint with unconditional project ownership verification, relocated <code>ControlClient</code> to <code>daemon::ipc::client</code> (re-exported in <code>cli</code>), removed the <code>cli</code> dependency from <code>control-ui</code>, removed <code>DaemonCoordinator</code> from <code>ControlUiServer</code>, and decomposed <code>handle_http_connection</code> into dedicated route handlers.
-    </p>
-  </section>
-
-  <!-- Finding 4 -->
-  <section class="finding">
-    <div class="finding-header">
-      <h2>4. Fragmented Schema Management & Migration Ownership Split</h2>
-      <span class="priority-tag" style="background: #1a7f37;">Priority 4 &bull; RESOLVED</span>
-    </div>
-    <p><span class="field-label">Location:</span> <code>crates/git-engine/src/journal.rs:53-70</code>, <code>crates/monty-adapter/src/replay.rs:61-75</code>, <code>crates/publisher/src/journal.rs:58-83</code> vs <code>crates/state-store/src/migrations.rs:30-240</code></p>
-    <p><span class="field-label">Confidence:</span> 95% (Verified via DDL definitions across crates)</p>
-
-    <h3>Evidence and impact (Remediated)</h3>
-    <p>
-      <em>Prior to remediation:</em> Durable SQLite table definitions were fragmented between two incompatible mechanisms:
-    </p>
-    <ol>
-      <li><strong>Centralized Migrations:</strong> <code>crates/state-store/src/migrations.rs</code> manages migrations 1 through 7 with checksum validation and tracking in <code>_schema_migrations</code>.</li>
-      <li><strong>Out-of-Band DDL:</strong> Three independent domain engines maintain static <code>init(conn: &Connection)</code> routines that execute unversioned <code>CREATE TABLE IF NOT EXISTS</code> statements:
-        <ul>
-          <li><code>worktree_journal</code> in <code>git-engine/src/journal.rs:55</code></li>
-          <li><code>monty_host_calls</code> in <code>monty-adapter/src/replay.rs:63</code></li>
-          <li><code>publish_journal</code> and <code>publish_barriers</code> in <code>publisher/src/journal.rs:60, 75</code></li>
-        </ul>
-      </li>
-    </ol>
-    <p>
-      Because these journal tables are created out-of-band on whatever connection is passed to them, they operate outside the migration checksum tracking and versioning system. Schema evolution for journal tables cannot be managed through incremental migrations.
-    </p>
-
-    <pre><code>// Prior to remediation in crates/git-engine/src/journal.rs:54:
-// Durable table created ad-hoc outside _schema_migrations:
-pub fn init(conn: &Connection) -> Result&lt;(), JournalError&gt; {
-    conn.execute_batch("
-        CREATE TABLE IF NOT EXISTS worktree_journal (...);
-    ")?;
-    Ok(())
-}</code></pre>
-
-    <h3>Resolution</h3>
-    <p>
-      Centralized all runtime tables (<code>worktree_journal</code>, <code>monty_host_calls</code>, <code>publish_journal</code>, <code>publish_barriers</code>) into <code>state-store/src/migrations.rs</code> as versioned Migration 8, and completely removed all out-of-band DDL from domain engines.
-    </p>
-    <h3>Expected benefit</h3>
-    <p>
-      Unifies database schema management into a single source of truth, ensuring that checksum verification, schema rollbacks, and backup/restore procedures encompass all durable tables.
-    </p>
-  </section>
-
-  <!-- Finding 5 -->
-  <section class="finding">
-    <div class="finding-header">
-      <h2>5. Dead Speculative Abstractions in Domain Port Traits</h2>
-      <span class="priority-tag" style="background: #1a7f37;">Priority 5 &bull; RESOLVED</span>
-    </div>
-    <p><span class="field-label">Location:</span> <code>crates/domain/src/ports.rs:25-58</code></p>
-    <p><span class="field-label">Confidence:</span> 95% (Verified via source-code symbol searches, excluding planning docs)</p>
-
-    <h3>Evidence and impact (Remediated)</h3>
-    <p>
-      <em>Prior to remediation:</em> <code>crates/domain/src/ports.rs</code> defined two traits as part of an intended ports-and-adapters architecture:
-    </p>
+    <p><span class="field-label">位置：</span><code>crates/daemon/src/ipc/auth.rs:47-96</code>，<code>crates/daemon/src/ipc/client.rs:38-43</code>，<code>crates/daemon/src/ipc/endpoint_windows.rs:46-57,94-98</code>，<code>crates/mcp-adapter/src/client.rs:39-44</code>，<code>crates/daemon/src/ipc/agent_listener.rs:104</code></p>
+    <p><span class="field-label">目标：</span>规格 §4 / §20、KTD11、R14、AE9：Agent 与 trusted-control 必须是 OS 强制的分离端点；授权来自 OS 认证、audience 绑定的 capability session；“同用户可读的 bearer token 不足以构成角色边界”；若无法证明分离，approval/reveal/GC 等 human-only 能力必须 fail-closed。</p>
+    <h3>证据与影响</h3>
     <ul>
-      <li><code>pub trait ContentStorePort: Send + Sync</code> (lines 26-38)</li>
-      <li><code>pub trait StateStorePort: Send + Sync</code> (lines 41-58)</li>
+      <li><code>SessionToken</code> 是普通 serde 结构体，由客户端自己构造（CLI 自己 mint Control，MCP 自己 mint Agent），daemon 不签发、不绑定连接、无 MAC/挑战响应。</li>
+      <li>鉴权仅比较 <code>token.role == endpoint_role</code> 与过期时间。</li>
+      <li>Windows named pipe 安全描述符为 <code>NULL</code>；peer identity 硬编码 <code>is_same_user_logon: true</code> / <code>"current_user_session"</code>，未读取客户端 token。</li>
+      <li>Linux 虽算出 SO_PEERCRED，但 listener 以 <code>_identity</code> 丢弃，未绑定 audience。</li>
+      <li>两个端点只是同一 server 实现的不同路径字符串，无额外 OS 域隔离。</li>
     </ul>
-    <p>
-      A source-code symbol search confirmed that neither trait had a single implementation or callsite anywhere in the codebase (excluding historical planning tickets). All consumers (<code>workspace-engine</code>, <code>publisher</code>, <code>daemon</code>, <code>monty-adapter</code>) bind directly to concrete types (<code>content_store::BlobStore</code> and <code>state_store::StateStoreWriter</code>).
-    </p>
-    <p>
-      Similarly, <code>KeyProvider</code> is implemented in <code>platform-fs/src/keyring.rs</code>, but is never consumed as a trait object or generic bound across the rest of the workspace (all engines accept concrete <code>encryption_key: Vec&lt;u8&gt;</code> parameters).
-    </p>
-
-    <pre><code>// Prior to remediation in crates/domain/src/ports.rs:
-// Zero implementations and zero consumers in the Rust source tree:
-// (abbreviated historical excerpt)
-pub trait ContentStorePort: Send + Sync { ... }
-pub trait StateStorePort: Send + Sync { ... }</code></pre>
-
-    <h3>Resolution</h3>
-    <p>
-      Removed <code>ContentStorePort</code> and <code>StateStorePort</code> from <code>domain/src/ports.rs</code>, eliminating dead speculative abstractions while preserving active key provider and domain error types.
-    </p>
+    <p>影响：同用户 Agent/被入侵 MCP adapter 可连 control 端点并自签 Control token，调用 <code>register_project</code> / <code>approve_batch</code> / <code>reveal_secret</code> / <code>run_gc</code>。直接违反 R14、AE9 与 “无法证明分离则禁用 human-only” 的硬规则。</p>
+    <pre><code>// auth.rs — token 完全由客户端声明
+pub struct SessionToken {
+    pub token_id: String,
+    pub role: EndpointRole,   // Control / Agent 由客户端填写
+    pub principal: String,
+    pub expires_at: OffsetDateTime,
+}
+// endpoint_windows.rs — 无 DACL，identity 写死
+CreateNamedPipeW(..., std::ptr::null_mut());
+let identity = PeerIdentity { user_identifier: "current_user_session".into(), is_same_user_logon: true, ... };</code></pre>
+    <h3>策略与权衡</h3>
+    <p>改为 daemon 侧会话签发：连接建立后由 OS peer 身份派生 session，token 与 endpoint path + peer PID/SID/logon session 绑定；Windows 为 current-user 显式 DACL + OpenProcessToken 校验；Linux 使用 peer UID + socket 目录 0700。在未证明 OS 分离前，控制面方法必须全局 fail-closed。短期成本：重做 IPC auth 与 AE9 测试；收益：解锁后续 approval/publish 的可信前提。</p>
+    <h3>预期收益</h3>
+    <p>满足 R14/KTD11/AE9；使 “Agent 无法 approve/reveal/GC” 从方法名单过滤升级为真实边界。</p>
   </section>
 
-  <!-- Resolved Lightweight Findings -->
-  <section class="finding" style="background: #f8fcf9; border-color: #d0e7d7;">
-    <h2>Resolved Lightweight Findings (Findings 6, 7 &amp; 9)</h2>
-
-    <div class="deferred-item">
-      <h3>6. Redundant Policy Engines in Text Policy &bull; <span style="color: #1a7f37; font-weight: bold;">RESOLVED</span></h3>
-      <p>
-        <strong>Location:</strong> <code>crates/text-policy/src/validator.rs:33-37</code> and <code>resolver.rs:81-86</code><br>
-        <strong>Summary (Remediated):</strong> <em>Prior to remediation:</em> <code>PolicyValidator</code> and <code>TextPolicyEngine</code> held identical fields and duplicate resolvers, generating an unread <code>workspace_root</code> compiler warning. <em>Resolution:</em> Consolidated validation methods directly into <code>TextPolicyEngine</code>, made <code>PolicyValidator</code> wrap the engine without duplicate resolver loads, and eliminated the dead-code warning.
-      </p>
+  <!-- P2 -->
+  <section class="finding">
+    <div class="finding-header">
+      <h2>P2. Monty / 命令隔离未达到 OS 沙箱等级</h2>
+      <span class="priority-tag">优先 2 · Critical · 置信度 高</span>
     </div>
-
-    <div class="deferred-item">
-      <h3>7. Missing String Parsers for Domain Lifecycle Enums &bull; <span style="color: #1a7f37; font-weight: bold;">RESOLVED</span></h3>
-      <p>
-        <strong>Location:</strong> <code>crates/domain/src/state.rs:14-94, 97-171</code> and <code>crates/state-store/src/reader.rs</code>, <code>crates/state-store/src/handlers.rs</code><br>
-        <strong>Summary (Remediated):</strong> <em>Prior to remediation:</em> <code>OperationState</code> and <code>BatchState</code> provided <code>as_db_str()</code>, but omitted <code>FromStr</code> or <code>from_db_str()</code>, causing duplicated 13-arm match statements in <code>state-store</code>. <em>Resolution:</em> Implemented <code>std::str::FromStr</code> and <code>from_db_str</code> with structured error types in <code>domain::state</code>, and refactored state-store readers and handlers to use type-safe deserialization.
-      </p>
-    </div>
-
-    <div class="deferred-item">
-      <h3>9. Public Field Exposure on FileVfsEntry &bull; <span style="color: #1a7f37; font-weight: bold;">RESOLVED</span></h3>
-      <p>
-        <strong>Location:</strong> <code>crates/workspace-engine/src/vfs.rs:41-89</code><br>
-        <strong>Summary (Remediated):</strong> <em>Prior to remediation:</em> All 9 fields of <code>FileVfsEntry</code> were marked bare <code>pub</code>, allowing external callers to access internal fields without accessor guards. <em>Resolution:</em> Encapsulated all 9 fields as <code>pub(crate)</code> and provided public read-only getter methods (<code>relative_path</code>, <code>blob_digest</code>, <code>size_bytes</code>, <code>mode</code>, <code>is_symlink</code>, <code>symlink_target</code>, <code>is_untracked</code>, <code>requires_approval</code>, <code>last_change_sequence</code>), preserving crate-internal engine algorithms while guarding external invariants.
-      </p>
-    </div>
+    <p><span class="field-label">位置：</span><code>crates/monty-adapter/src/sandbox.rs:38-76</code>，<code>crates/monty-adapter/src/pool.rs:68-80</code>，<code>crates/command-runner/src/sandbox/linux.rs:15-18</code></p>
+    <p><span class="field-label">目标：</span>规格 §14–§15、KTD14/KTD17、R12–R13：Monty worker 必须 OS 强制隔离（Windows Job+AppContainer/LPAC；Linux Landlock/no_new_privs/seccomp/namespaces）；无 ambient workspace/网络/进程/密钥；隔离不可用则 fail-closed。</p>
+    <h3>证据与影响</h3>
+    <ul>
+      <li>Monty “sandbox” 仅 <code>env_clear()</code> + 设置 TEMP/PATH/MONTY_* 环境变量，然后 <code>cmd.spawn()</code> 同用户进程；无 Job Object、无 AppContainer、无 Landlock/seccomp。</li>
+      <li><code>allow_network</code> / <code>allow_process_spawn</code> 字段从未被读取（死配置）。</li>
+      <li>未真正接入 <code>monty-pool</code>；digest 校验只覆盖二进制文件本身。</li>
+      <li><code>command-runner</code> Windows Job Object 真实存在；但 <strong>LinuxSandboxRunner 直接转发 FallbackRunner</strong>（兼容模式），并非 Landlock 强隔离。</li>
+    </ul>
+    <p>影响：DoD 中 “Monty 与 command-profile  bounded、isolated、无 ambient shell/network” 在 Linux 与 Monty 全平台不成立。恶意生成代码/仓库构建配置可读密钥、连网络、起进程。</p>
+    <h3>策略与权衡</h3>
+    <p>要么实现真实 OS 沙箱并 fail-closed 探测，要么在能力发现与 UI 中明确降级为 CompatibilityMode 并禁用相关工具。优先复用 command-runner 的 Job Object 路径扩展到 Monty；Linux 补 Landlock+cgroup 或直接拒绝 Strong 声明。</p>
+    <h3>预期收益</h3>
+    <p>对齐 KTD14/KTD17 与 R12–R13；避免在“已实现”外观下交付可逃逸执行面。</p>
   </section>
 
-  <!-- Evaluated Specification Findings -->
+  <!-- P3 -->
+  <section class="finding">
+    <div class="finding-header">
+      <h2>P3. Git 进程屏障不完整：clean/smudge filter 等仍可由仓库触发</h2>
+      <span class="priority-tag">优先 3 · Critical · 置信度 高</span>
+    </div>
+    <p><span class="field-label">位置：</span><code>crates/git-engine/src/command.rs:106-113</code>，<code>crates/git-engine/src/temporary_index.rs</code>（<code>git add</code>）</p>
+    <p><span class="field-label">目标：</span>规格 §13.1、KTD13/KTD20、R10、AE3：必须阻断 hooks、clean/smudge/process filters、external diff、textconv、fsmonitor、credential helpers、editors/pagers、signing、merge drivers、submodule 命令。</p>
+    <h3>证据与影响</h3>
+    <ul>
+      <li>现有 lockdown 仅覆盖：hooksPath、fsmonitor、include、diff.external、editor、credential.helper。</li>
+      <li>缺失：filter.*（clean/smudge/process）、textconv、merge.*.driver、gpg/signing、pager、interactive.diffFilter、submodule.*、LFS smudge 等。</li>
+      <li>临时 index 路径使用 <code>git add</code>；若 .gitattributes 配置 clean filter，仓库可触发外部进程。</li>
+      <li>无 process-execution guard、无 Git 可执行版本校验。</li>
+    </ul>
+    <p>影响：恶意仓库在 staging/materialize 阶段仍可能执行任意命令，直接击穿 “shell 默认禁用 / constrained Git” 威胁模型。现有 no_process_execution 测试可能只覆盖了已屏蔽子集。</p>
+    <h3>策略与权衡</h3>
+    <p>补齐全部可执行配置项的 item-by-item 禁用；避免 porcelain（<code>git add</code>），改用 plumbing（<code>hash-object</code>/<code>update-index</code>）；扩展 adversarial fixtures 覆盖每个扩展点。</p>
+    <h3>预期收益</h3>
+    <p>使 AE3 与 R10 的声明可验证成立。</p>
+  </section>
+
+  <!-- P4 -->
+  <section class="finding">
+    <div class="finding-header">
+      <h2>P4. 强路径隔离 API 存在，但 publish/materialize/recovery 写路径仍走字符串路径</h2>
+      <span class="priority-tag p2">优先 4 · High · 置信度 高</span>
+    </div>
+    <p><span class="field-label">位置：</span><code>crates/platform-fs/src/confine.rs</code>（openat2 / NtCreateFile 真实实现），但 <code>crates/publisher/src/engine.rs:97-137</code>、<code>crates/git-engine/src/materialize.rs</code>、<code>crates/publisher/src/recovery.rs:75-84</code> 使用 <code>resolve_confined_path</code> + <code>std::fs</code></p>
+    <p><span class="field-label">目标：</span>规格 §9.2 / §17、KTD6、R16：授权必须基于通过受信 root handle 打开的对象，而非字符串规范化；publish 前必须按 handle 重新解析并校验。</p>
+    <h3>证据与影响</h3>
+    <ul>
+      <li><span class="ok">不是缺口：</span>Linux openat2（RESOLVE_BENEATH|NO_SYMLINKS|NO_XDEV）与 Windows NtCreateFile 组件遍历 + FILE_ID_INFO 已实现且质量不低。</li>
+      <li><span class="bad">是缺口：</span>危险写路径绕过 <code>open_confined_file</code>；recovery 甚至 <code>workspace_root.join(relative_path)</code> 无隔离。</li>
+      <li><code>resolve_confined_path</code> 允许树内 symlink 跟随，且检查与后续 open 之间存在 TOCTOU。</li>
+    </ul>
+    <p>影响：symlink/junction 竞态仍可能在真正改盘的路径上生效；与 “strong writable” 声明不一致。</p>
+    <h3>策略与权衡</h3>
+    <p>将 publish stage/apply/recovery/materialize 全部改为基于 verified parent handle / <code>open_confined_file</code> 的 API；统一 “inspect vs follow” 语义。</p>
+    <h3>预期收益</h3>
+    <p>把 platform-fs 的强隔离投资真正接到 mutation 面，满足 R16/AE8 的端到端意义。</p>
+  </section>
+
+  <!-- P5 -->
+  <section class="finding">
+    <div class="finding-header">
+      <h2>P5. 架构倒置：application 空壳，daemon 成为 god-object；审计外部锚点与 fencing 未闭环</h2>
+      <span class="priority-tag p3">优先 5 · High · 置信度 高</span>
+    </div>
+    <p><span class="field-label">位置：</span><code>crates/application/src/lib.rs</code>，<code>crates/daemon/src/coordinator.rs</code>，<code>crates/state-store/src/audit.rs</code> + <code>handlers.rs:528-539</code>，<code>crates/state-store/src/handlers.rs</code> fencing 范围</p>
+    <p><span class="field-label">目标：</span>KTD1/KTD2/KTD10/KTD19、R1–R3、R28：application 是唯一跨库 use-case 协调器；daemon 只是 composition root；每个 durable write 比对 claim_generation；审计 checkpoint/epoch 保护在库外；启动先验证再接受 mutation。</p>
+    <h3>证据与影响</h3>
+    <ul>
+      <li><code>application</code> 只有 5 行 re-export；用例逻辑集中在 <code>DaemonCoordinator</code>（admit、register、locks、capacity、shutdown、recon）。</li>
+      <li>adapter（mcp/cli/control-ui）直接依赖 daemon/state-store/publisher/workspace-engine，违反 KTD16 “stateless over one API”。</li>
+      <li>fencing 只覆盖 <code>update_operation_state</code>；ChangeBlob 线性化、blob ref、batch state、publish journal 不检查 generation。</li>
+      <li>审计 HMAC 链真实；但 checkpoint/epoch 表在 SQLite 内且启动路径未验证链连续性/外部锚点，也未真正执行 publish recovery。</li>
+      <li>scheduler 只是 state-store 薄封装，无 lease-expiry worker 循环与 pidfd/process handle。</li>
+    </ul>
+    <p>影响：DoD 的架构一致性、过期 worker 不可提交、防静默回滚等条款当前无法满足；后续 adapter 扩展会继续放大耦合。</p>
+    <h3>策略与权衡</h3>
+    <p>分两步：(1) 把 use-case 从 daemon 迁到 application ports，daemon 只做 IPC/组装；(2) 在所有 durable mutation API 增加 <code>expected_generation</code>，并落地库外 epoch 文件 + 启动门禁。成本较高，但这是计划架构的根基。</p>
+    <h3>预期收益</h3>
+    <p>恢复 KTD1 依赖方向，使 fencing/audit 声明可证明，并让后续 U9/U10 适配器可安全并行。</p>
+  </section>
+
   <section class="deferred">
-    <h2>Evaluated Specification Alignment (1)</h2>
+    <h2>汇总 / 延后发现（9 项）</h2>
+    <ol>
+      <li><strong>跨库配额绑定弱：</strong><code>linearize</code>/<code>put_blob</code> 使用临时 BatchId，多文件变更未落在真实 batch 预留下（影响 AE5 语义）。</li>
+      <li><strong>blob 去重未做认证相等验证：</strong>地址复用仅比 project_id，未 decrypt 后 authenticated equality（§16.2）。</li>
+      <li><strong>Publish journal 字段不足：</strong>缺 target file ID/volume、postimage 验证 hash、目标 metadata；Windows 失败后未 reopen+verify target/backup/temp。</li>
+      <li><strong>启动 reconciliation 不完整：</strong>只 count pending barriers，不执行 <code>PublishRecoveryCoordinator</code>；tmp 清理无 generation/age 保护。</li>
+      <li><strong>票据状态漂移：</strong>Phase1 README 写 T0004 In Progress，票据本体写 Completed；规格文档仍标 pre-implementation。</li>
+      <li><strong>缺失 <code>tests/adversarial-fixtures/</code>：</strong>计划 Verification Contract 要求的 Git config / path escape 套件目录不存在。</li>
+      <li><strong>fault-injection 覆盖窄：</strong>仅 quota/reboot 等少数点，未覆盖 DB/blob/lease/ChangeBlob/publish 每个边界。</li>
+      <li><strong>U3 存储面未齐：</strong>GC tombstone/unlink/accounting、store migration routing generation、recovery reserve preallocate 等不完整。</li>
+      <li><strong>user-presence broker 缺失：</strong>规格要求 fresh user presence 才能 reveal/approve 敏感项；当前无独立 presence 通道。</li>
+    </ol>
+    <p style="margin-top:1rem">
+      <span class="field-label">已相对扎实的部分（可保留、不必推倒）：</span>
+      domain 纯状态机与测试；state-store writer actor / migrations checksum / audit HMAC 链形状；content-store 线性化协议骨架；platform-fs Windows NtCreateFile 与 Linux openat2；text-policy（ec4rs）；publish COMMIT_DECIDED barrier + 故障注入点；conformance / 部分 platform-matrix 测试非空。
+    </p>
+  </section>
 
-    <div class="deferred-item">
-      <h3>8. Dependency Hygiene in Control UI Manifest &bull; Evaluated (Retained)</h3>
-      <p>
-        <strong>Location:</strong> <code>crates/control-ui/Cargo.toml:14</code><br>
-        <strong>Summary:</strong> The unintended reverse dependency on <code>cli</code> was eliminated during ControlClient relocation. Review against ticket dependencies confirmed that <code>control-ui</code> consumes review artifacts (<code>CanonicalReviewArtifact</code>, <code>HumanApprovalRecord</code>) currently provided by <code>publisher</code>; retaining <code>publisher</code> as a dependency avoids fragmenting active artifact validation logic.
-      </p>
-    </div>
+  <section class="deferred" style="margin-top:1.5rem">
+    <h2>建议落地顺序</h2>
+    <ol>
+      <li>先修 P1（会话签发 + Windows DACL + fail-closed control）— 这是所有 human-only 能力的信任根。</li>
+      <li>并行修 P3（Git 全量屏障 + 去 porcelain）与 P2（Monty/command 真沙箱或明确降级）。</li>
+      <li>再修 P4（mutation 路径改 handle API）与 P5 中的 fencing/审计外部锚点。</li>
+      <li>最后推进 application 迁移与 adapter 去耦（P5 后半），补齐 adversarial-fixtures 与 fault-injection 门禁。</li>
+    </ol>
   </section>
 </body>
 </html>
