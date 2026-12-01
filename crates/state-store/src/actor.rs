@@ -139,6 +139,55 @@ pub(crate) enum DbCommand {
         nonce: String,
         reply: Sender<Result<u64, StateStoreError>>,
     },
+    ClaimNextQueuedOperation {
+        lease_seconds: u64,
+        reply: Sender<
+            Result<Option<(crate::schema::OperationRecord, ClaimGeneration)>, StateStoreError>,
+        >,
+    },
+    AppendOutputStreamChunk {
+        operation_id: OperationId,
+        expected_generation: ClaimGeneration,
+        attempt_id: String,
+        stream_kind: String,
+        sequence: u64,
+        payload_bytes: Vec<u8>,
+        status: String,
+        reply: Sender<Result<String, StateStoreError>>,
+    },
+    RecordApproval {
+        approval: crate::schema::ApprovalRecord,
+        reply: Sender<Result<(), StateStoreError>>,
+    },
+    RecordPublishBarrier {
+        batch_id: BatchId,
+        barrier: String,
+        reply: Sender<Result<(), StateStoreError>>,
+    },
+    RecordPublishFilePrepared {
+        batch_id: BatchId,
+        relative_path: String,
+        change_type: String,
+        before_blob: Option<String>,
+        after_blob: Option<String>,
+        backup_path: Option<String>,
+        temporary_path: Option<String>,
+        evidence: crate::schema::TargetIdentityEvidenceRow,
+        reply: Sender<Result<String, StateStoreError>>,
+    },
+    UpdatePublishFileStep {
+        journal_id: String,
+        step: String,
+        reply: Sender<Result<(), StateStoreError>>,
+    },
+    DeleteBlobReference {
+        project_id: ProjectId,
+        digest: String,
+        reply: Sender<Result<(), StateStoreError>>,
+    },
+    WalCheckpoint {
+        reply: Sender<Result<(), StateStoreError>>,
+    },
 }
 
 pub struct StateStoreWriter {
@@ -440,6 +489,151 @@ impl StateStoreWriter {
             .map_err(|_| StateStoreError::ChannelClosed)?;
         rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
     }
+
+    /// Atomically claims the next `QUEUED` operation under `claim_generation` fencing.
+    pub fn claim_next_queued_operation(
+        &self,
+        lease_seconds: u64,
+    ) -> Result<Option<(crate::schema::OperationRecord, ClaimGeneration)>, StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::ClaimNextQueuedOperation {
+                lease_seconds,
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Appends a fenced output stream chunk (`STDOUT` or `STDERR`) for an operation attempt.
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_output_stream_chunk(
+        &self,
+        operation_id: OperationId,
+        expected_generation: ClaimGeneration,
+        attempt_id: impl Into<String>,
+        stream_kind: impl Into<String>,
+        sequence: u64,
+        payload_bytes: Vec<u8>,
+        status: impl Into<String>,
+    ) -> Result<String, StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::AppendOutputStreamChunk {
+                operation_id,
+                expected_generation,
+                attempt_id: attempt_id.into(),
+                stream_kind: stream_kind.into(),
+                sequence,
+                payload_bytes,
+                status: status.into(),
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Persists a durable human approval record in SQLite.
+    pub fn record_approval(
+        &self,
+        approval: crate::schema::ApprovalRecord,
+    ) -> Result<(), StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::RecordApproval { approval, reply })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Records or advances a publish barrier through the single SQLite writer actor.
+    pub fn record_publish_barrier(
+        &self,
+        batch_id: BatchId,
+        barrier: impl Into<String>,
+    ) -> Result<(), StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::RecordPublishBarrier {
+                batch_id,
+                barrier: barrier.into(),
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Records a prepared file entry in `publish_journal` through the writer actor.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_publish_file_prepared(
+        &self,
+        batch_id: BatchId,
+        relative_path: impl Into<String>,
+        change_type: impl Into<String>,
+        before_blob: Option<String>,
+        after_blob: Option<String>,
+        backup_path: Option<String>,
+        temporary_path: Option<String>,
+        evidence: crate::schema::TargetIdentityEvidenceRow,
+    ) -> Result<String, StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::RecordPublishFilePrepared {
+                batch_id,
+                relative_path: relative_path.into(),
+                change_type: change_type.into(),
+                before_blob,
+                after_blob,
+                backup_path,
+                temporary_path,
+                evidence,
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Updates a `publish_journal` row step through the writer actor.
+    pub fn update_publish_file_step(
+        &self,
+        journal_id: impl Into<String>,
+        step: impl Into<String>,
+    ) -> Result<(), StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::UpdatePublishFileStep {
+                journal_id: journal_id.into(),
+                step: step.into(),
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Removes an unreferenced blob accounting row during user-directed GC.
+    pub fn delete_blob_reference(
+        &self,
+        project_id: ProjectId,
+        digest: impl Into<String>,
+    ) -> Result<(), StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::DeleteBlobReference {
+                project_id,
+                digest: digest.into(),
+                reply,
+            })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
+
+    /// Runs `PRAGMA wal_checkpoint(TRUNCATE)` on the writer connection for graceful shutdown.
+    pub fn wal_checkpoint(&self) -> Result<(), StateStoreError> {
+        let (reply, rx) = channel();
+        self.sender
+            .send(DbCommand::WalCheckpoint { reply })
+            .map_err(|_| StateStoreError::ChannelClosed)?;
+        rx.recv().map_err(|_| StateStoreError::ChannelClosed)?
+    }
 }
 
 fn run_writer_loop(
@@ -641,6 +835,94 @@ fn run_writer_loop(
             }
             DbCommand::AdvanceDatabaseEpoch { nonce, reply } => {
                 let _ = reply.send(crate::handlers::advance_database_epoch(&mut conn, &nonce));
+            }
+            DbCommand::ClaimNextQueuedOperation {
+                lease_seconds,
+                reply,
+            } => {
+                let _ = reply.send(crate::handlers::claim_next_queued_operation(
+                    &mut conn,
+                    lease_seconds,
+                ));
+            }
+            DbCommand::AppendOutputStreamChunk {
+                operation_id,
+                expected_generation,
+                attempt_id,
+                stream_kind,
+                sequence,
+                payload_bytes,
+                status,
+                reply,
+            } => {
+                let _ = reply.send(crate::handlers::append_output_stream_chunk(
+                    &mut conn,
+                    operation_id,
+                    expected_generation,
+                    &attempt_id,
+                    &stream_kind,
+                    sequence,
+                    &payload_bytes,
+                    &status,
+                ));
+            }
+            DbCommand::RecordApproval { approval, reply } => {
+                let _ = reply.send(crate::handlers::record_approval(&mut conn, &approval));
+            }
+            DbCommand::RecordPublishBarrier {
+                batch_id,
+                barrier,
+                reply,
+            } => {
+                let _ = reply.send(crate::handlers::record_publish_barrier(
+                    &mut conn, batch_id, &barrier,
+                ));
+            }
+            DbCommand::RecordPublishFilePrepared {
+                batch_id,
+                relative_path,
+                change_type,
+                before_blob,
+                after_blob,
+                backup_path,
+                temporary_path,
+                evidence,
+                reply,
+            } => {
+                let _ = reply.send(crate::handlers::record_publish_file_prepared(
+                    &mut conn,
+                    batch_id,
+                    &relative_path,
+                    &change_type,
+                    before_blob.as_deref(),
+                    after_blob.as_deref(),
+                    backup_path.as_deref(),
+                    temporary_path.as_deref(),
+                    &evidence,
+                ));
+            }
+            DbCommand::UpdatePublishFileStep {
+                journal_id,
+                step,
+                reply,
+            } => {
+                let _ = reply.send(crate::handlers::update_publish_file_step(
+                    &mut conn,
+                    &journal_id,
+                    &step,
+                ));
+            }
+            DbCommand::DeleteBlobReference {
+                project_id,
+                digest,
+                reply,
+            } => {
+                let _ = reply.send(crate::handlers::delete_blob_reference(
+                    &mut conn, project_id, &digest,
+                ));
+            }
+            DbCommand::WalCheckpoint { reply } => {
+                let _ = reply.send(crate::handlers::wal_checkpoint(&mut conn));
             }
         }
     }

@@ -85,8 +85,37 @@ impl ExternalAuditAnchor {
         live_hash: &str,
         live_epoch: u64,
     ) -> Result<AnchorVerifyOutcome, AnchorError> {
+        self.verify_live_tip_inner(live_sequence, live_hash, live_epoch, false)
+    }
+
+    /// Strict verification used by the runnable daemon lifecycle (Spec 0002 R1, E2E-3):
+    /// a missing `audit.anchor` is only permitted on an empty database (`live_sequence == 0`
+    /// and `live_epoch <= 1`); removing `audit.anchor` from a non-empty database fails closed.
+    pub fn verify_live_tip_strict(
+        &self,
+        live_sequence: u64,
+        live_hash: &str,
+        live_epoch: u64,
+    ) -> Result<AnchorVerifyOutcome, AnchorError> {
+        self.verify_live_tip_inner(live_sequence, live_hash, live_epoch, true)
+    }
+
+    fn verify_live_tip_inner(
+        &self,
+        live_sequence: u64,
+        live_hash: &str,
+        live_epoch: u64,
+        strict_missing: bool,
+    ) -> Result<AnchorVerifyOutcome, AnchorError> {
         match self.load()? {
-            None => Ok(AnchorVerifyOutcome::FirstBoot),
+            None => {
+                if strict_missing && (live_sequence > 0 || live_epoch > 1) {
+                    return Err(AnchorError::RollbackDetected(format!(
+                        "missing external audit.anchor for non-empty database (live sequence={live_sequence}, epoch={live_epoch})"
+                    )));
+                }
+                Ok(AnchorVerifyOutcome::FirstBoot)
+            }
             Some(a) => {
                 if live_epoch < a.database_epoch {
                     return Err(AnchorError::RollbackDetected(format!(

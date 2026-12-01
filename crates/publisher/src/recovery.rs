@@ -91,6 +91,126 @@ impl PublishRecoveryCoordinator {
         }
     }
 
+    /// Reconciles a batch's publish journal using `StateStoreWriter` / `StateStoreReader`
+    /// without opening a secondary raw SQLite write connection.
+    pub fn reconcile_batch_durable(&self, batch_id: BatchId) -> Result<String, RecoveryError> {
+        let reader = self.state_store.reader();
+        let barrier = reader.get_publish_barrier(batch_id)?;
+        let rows = reader.list_publish_files_for_batch(batch_id)?;
+        let files: Vec<crate::journal::FilePublishRecord> = rows
+            .into_iter()
+            .map(|r| {
+                let change_type = match r.change_type.as_str() {
+                    "Create" => domain::ChangeType::Create,
+                    "Replace" => domain::ChangeType::Replace,
+                    "ApplyPatch" => domain::ChangeType::ApplyPatch,
+                    "Delete" => domain::ChangeType::Delete,
+                    "Rename" => domain::ChangeType::Rename,
+                    "ChangeMode" => domain::ChangeType::ChangeMode,
+                    "ChangeSymlink" => domain::ChangeType::ChangeSymlink,
+                    _ => domain::ChangeType::Replace,
+                };
+                crate::journal::FilePublishRecord {
+                    journal_id: r.journal_id,
+                    batch_id: r.batch_id,
+                    relative_path: PathBuf::from(r.relative_path),
+                    change_type,
+                    before_blob: r.before_blob,
+                    after_blob: r.after_blob,
+                    backup_path: r.backup_path.map(PathBuf::from),
+                    temporary_path: r.temporary_path.map(PathBuf::from),
+                    step: FilePublishStep::from_db(&r.step),
+                    evidence: crate::journal::TargetIdentityEvidence {
+                        target_volume_id: r.evidence.target_volume_id,
+                        target_file_id: r.evidence.target_file_id,
+                        observed_before_hash: r.evidence.observed_before_hash,
+                        intended_after_hash: r.evidence.intended_after_hash,
+                        target_existed: r.evidence.target_existed,
+                    },
+                }
+            })
+            .collect();
+
+        match barrier.as_deref() {
+            Some("COMMIT_DECIDED") | Some("PUBLISHED") => {
+                for record in files {
+                    if let Some(ref bp) = record.backup_path {
+                        let _ = fs::remove_file(bp);
+                    }
+                    if let Some(ref tp) = record.temporary_path {
+                        let _ = fs::remove_file(tp);
+                    }
+                    let _ = self.state_store.update_publish_file_step(
+                        &record.journal_id,
+                        FilePublishStep::CleanedUp.as_str(),
+                    );
+                }
+
+                self.state_store
+                    .record_publish_barrier(batch_id, "PUBLISHED")?;
+                self.state_store
+                    .update_batch_state(batch_id, BatchState::Published)?;
+                Ok("ROLLED_FORWARD".to_string())
+            }
+
+            Some("START_PUBLISH") | Some("ROLLBACK_DECIDED") | None => {
+                self.state_store
+                    .record_publish_barrier(batch_id, "ROLLBACK_DECIDED")?;
+
+                for record in files {
+                    let target_path = match platform_fs::resolve_confined_path(
+                        &self.workspace_root,
+                        &record.relative_path,
+                    ) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            return Err(RecoveryError::Platform(
+                                crate::platform::PlatformError::ReplacementFailed(format!(
+                                    "confinement failed for '{}': {e}",
+                                    record.relative_path.display()
+                                )),
+                            ));
+                        }
+                    };
+
+                    if record.step == FilePublishStep::Replaced {
+                        if !observed_state_matches_journal(&target_path, &record) {
+                            self.state_store
+                                .record_publish_barrier(batch_id, "RECOVERY_REQUIRED")?;
+                            self.state_store
+                                .update_batch_state(batch_id, BatchState::RecoveryRequired)?;
+                            return Ok("MANUAL_RECOVERY_REQUIRED".to_string());
+                        }
+
+                        if let Some(ref backup) = record.backup_path {
+                            if backup.exists() {
+                                let _ = atomic_replace_file(&target_path, backup, None);
+                            } else {
+                                let _ = fs::remove_file(&target_path);
+                            }
+                        }
+                    }
+
+                    if let Some(ref tp) = record.temporary_path {
+                        let _ = fs::remove_file(tp);
+                    }
+                    let _ = self.state_store.update_publish_file_step(
+                        &record.journal_id,
+                        FilePublishStep::RolledBack.as_str(),
+                    );
+                }
+
+                self.state_store
+                    .record_publish_barrier(batch_id, "ROLLED_BACK")?;
+                self.state_store
+                    .update_batch_state(batch_id, BatchState::Open)?;
+                Ok("ROLLED_BACK".to_string())
+            }
+
+            Some(other) => Ok(format!("ALREADY_{other}")),
+        }
+    }
+
     pub fn reconcile_batch(
         &self,
         db_conn: &Connection,
@@ -101,7 +221,6 @@ impl PublishRecoveryCoordinator {
 
         match barrier.as_deref() {
             Some("COMMIT_DECIDED") | Some("PUBLISHED") => {
-                // Post-commit roll forward: ensure Published state and clean up backups
                 for record in files {
                     if let Some(ref bp) = record.backup_path {
                         let _ = fs::remove_file(bp);
@@ -123,11 +242,9 @@ impl PublishRecoveryCoordinator {
             }
 
             Some("START_PUBLISH") | Some("ROLLBACK_DECIDED") | None => {
-                // Pre-commit rollback: restore preimages from backups
                 PublishJournal::record_barrier(db_conn, batch_id, "ROLLBACK_DECIDED")?;
 
                 for record in files {
-                    // Authorization by opened object, not raw path join (Spec §9.2, §17).
                     let target_path = match platform_fs::resolve_confined_path(
                         &self.workspace_root,
                         &record.relative_path,
@@ -144,7 +261,6 @@ impl PublishRecoveryCoordinator {
                     };
 
                     if record.step == FilePublishStep::Replaced {
-                        // Spec §17: recovery may write only when observed state matches journaled state.
                         if !observed_state_matches_journal(&target_path, &record) {
                             PublishJournal::record_barrier(db_conn, batch_id, "RECOVERY_REQUIRED")?;
                             self.state_store

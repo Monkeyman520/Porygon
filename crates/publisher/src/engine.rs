@@ -1,5 +1,5 @@
 use crate::approval::{ApprovalError, HumanApprovalRecord};
-use crate::journal::{FilePublishStep, JournalError, PublishJournal};
+use crate::journal::{FilePublishStep, JournalError};
 use crate::platform::atomic_replace_file;
 use crate::review::CanonicalReviewArtifact;
 use content_store::BlobStore;
@@ -127,10 +127,9 @@ impl PublishEngine {
         Ok(())
     }
 
-    /// Stage 3: Stages replacement files on disk and records initial journal entries.
+    /// Stage 3: Stages replacement files on disk and records initial journal entries via `StateStoreWriter`.
     fn stage_replacement_files(
         &self,
-        db_conn: &Connection,
         batch_id: BatchId,
         artifact: &CanonicalReviewArtifact,
     ) -> Result<Vec<StagedPublishItem>, PublishError> {
@@ -144,10 +143,13 @@ impl PublishEngine {
                         PublishError::RecoveryRequired(format!("Confinement error on target: {e}"))
                     })?;
             let parent = target_path.parent().unwrap_or(&self.workspace_root);
+            if !parent.exists() {
+                fs::create_dir_all(parent)?;
+            }
             let backup_path = parent.join(format!(".{}.bak", uuid::Uuid::now_v7()));
             let temp_path = parent.join(format!(".{}.tmp", uuid::Uuid::now_v7()));
 
-            // Ensure parent is reachable through confinement before writing temps.
+            // Re-verify confinement after ensuring parent directory exists.
             platform_fs::resolve_confined_path(&self.workspace_root, item.original_path.as_path())
                 .map_err(|e| {
                     PublishError::RecoveryRequired(format!("Confinement error on target: {e}"))
@@ -160,7 +162,9 @@ impl PublishEngine {
             let mut after_sha256: Option<String> = None;
             if let Some(ref digest_str) = item.after_hash {
                 let digest = domain::BlobDigest::new(digest_str);
-                let proj_uuid = uuid::Uuid::parse_str(&artifact.project_id).unwrap();
+                let proj_uuid = uuid::Uuid::parse_str(&artifact.project_id).map_err(|e| {
+                    PublishError::RecoveryRequired(format!("Invalid project_id UUID: {e}"))
+                })?;
                 let bytes = self
                     .blob_store
                     .get_blob(
@@ -178,27 +182,27 @@ impl PublishEngine {
                 fs::write(&temp_path, &bytes)?;
             }
 
-            let evidence = crate::journal::TargetIdentityEvidence {
+            let evidence = state_store::TargetIdentityEvidenceRow {
                 target_volume_id: observed.volume_id.clone(),
                 target_file_id: observed.file_id.clone(),
-                // Live preimage hash (sha256), not a blob-store digest.
                 observed_before_hash: observed.content_hash.clone(),
-                // Postimage sha256 of the bytes staged to the replacement file.
                 intended_after_hash: after_sha256,
                 target_existed: Some(observed.existed),
             };
 
-            let j_id = PublishJournal::record_file_prepared(
-                db_conn,
-                batch_id,
-                &item.original_path,
-                item.change_type,
-                item.before_hash.as_deref(),
-                item.after_hash.as_deref(),
-                Some(&backup_path),
-                Some(&temp_path),
-                &evidence,
-            )?;
+            let j_id = self
+                .state_store
+                .record_publish_file_prepared(
+                    batch_id,
+                    item.original_path.to_string_lossy().to_string(),
+                    format!("{:?}", item.change_type),
+                    item.before_hash.clone(),
+                    item.after_hash.clone(),
+                    Some(backup_path.to_string_lossy().to_string()),
+                    Some(temp_path.to_string_lossy().to_string()),
+                    evidence,
+                )
+                .map_err(JournalError::from)?;
 
             staged_items.push(StagedPublishItem {
                 journal_id: j_id,
@@ -214,7 +218,6 @@ impl PublishEngine {
     /// Stage 4: Applies reversible per-path file replacements on disk.
     fn apply_file_replacements(
         &self,
-        db_conn: &Connection,
         staged_items: &[StagedPublishItem],
     ) -> Result<(), PublishError> {
         for item in staged_items {
@@ -225,11 +228,12 @@ impl PublishEngine {
                         &item.temp_path,
                         Some(&item.backup_path),
                     )?;
-                    PublishJournal::update_step(
-                        db_conn,
-                        &item.journal_id,
-                        FilePublishStep::Replaced,
-                    )?;
+                    self.state_store
+                        .update_publish_file_step(
+                            &item.journal_id,
+                            FilePublishStep::Replaced.as_str(),
+                        )
+                        .map_err(JournalError::from)?;
                 }
                 ChangeType::Delete => {
                     if item.target_path.exists() {
@@ -239,11 +243,12 @@ impl PublishEngine {
                         }
                         fs::remove_file(&item.target_path)?;
                     }
-                    PublishJournal::update_step(
-                        db_conn,
-                        &item.journal_id,
-                        FilePublishStep::Replaced,
-                    )?;
+                    self.state_store
+                        .update_publish_file_step(
+                            &item.journal_id,
+                            FilePublishStep::Replaced.as_str(),
+                        )
+                        .map_err(JournalError::from)?;
                 }
                 _ => {}
             }
@@ -254,34 +259,28 @@ impl PublishEngine {
     /// Stage 5: Cleans up temporary replacement and backup scratch files.
     fn cleanup_staging_files(
         &self,
-        db_conn: &Connection,
         staged_items: &[StagedPublishItem],
     ) -> Result<(), PublishError> {
         for item in staged_items {
             let _ = fs::remove_file(&item.backup_path);
             let _ = fs::remove_file(&item.temp_path);
-            let _ =
-                PublishJournal::update_step(db_conn, &item.journal_id, FilePublishStep::CleanedUp);
+            let _ = self
+                .state_store
+                .update_publish_file_step(&item.journal_id, FilePublishStep::CleanedUp.as_str());
         }
         Ok(())
     }
 
-    /// Executes the full publish protocol through named, testable pipeline stages:
-    /// 1. Verifies approval against canonical review artifact.
-    /// 2. Pre-publish conflict check against live workspace.
-    /// 3. Records START_PUBLISH barrier and transitions batch state to Publishing.
-    /// 4. Stages decrypted replacement files and backup scratch paths.
-    /// 5. Replaces files on disk and backs up original preimages.
-    /// 6. Writes durable COMMIT_DECIDED barrier (irrevocable commit point).
-    /// 7. Transitions batch to Published and cleans up scratch temporaries.
-    pub fn publish_batch(
+    /// Executes the full publish protocol routing all SQLite journal/barrier writes through
+    /// the single `StateStoreWriter` actor (Spec §17, Spec 0002 R2).
+    pub fn publish_batch_durable(
         &self,
-        db_conn: &Connection,
         artifact: &CanonicalReviewArtifact,
         approval: &HumanApprovalRecord,
         baseline_hashes: &[(PathBuf, String)], // (relative_path, expected_before_hash)
     ) -> Result<(), PublishError> {
-        let batch_uuid = uuid::Uuid::parse_str(&artifact.batch_id).unwrap();
+        let batch_uuid = uuid::Uuid::parse_str(&artifact.batch_id)
+            .map_err(|e| PublishError::RecoveryRequired(format!("Invalid batch_id UUID: {e}")))?;
         let batch_id = BatchId::from_uuid(batch_uuid);
 
         // 1. Verify approval against exact canonical review artifact
@@ -291,16 +290,18 @@ impl PublishEngine {
         self.detect_pre_publish_conflicts(batch_id, baseline_hashes)?;
 
         // 3. Record START_PUBLISH barrier
-        PublishJournal::record_barrier(db_conn, batch_id, "START_PUBLISH")?;
+        self.state_store
+            .record_publish_barrier(batch_id, "START_PUBLISH")
+            .map_err(JournalError::from)?;
         let _ = self
             .state_store
             .update_batch_state(batch_id, BatchState::Publishing);
 
         // 4. Prepare temporary replacement files on disk and record journal entries
-        let staged_items = self.stage_replacement_files(db_conn, batch_id, artifact)?;
+        let staged_items = self.stage_replacement_files(batch_id, artifact)?;
 
         // 5. Apply reversible per-path replacements
-        self.apply_file_replacements(db_conn, &staged_items)?;
+        self.apply_file_replacements(&staged_items)?;
 
         // Fault injection before COMMIT_DECIDED
         if self.fault_point == PublishFaultPoint::CrashBeforeCommitDecided {
@@ -308,7 +309,9 @@ impl PublishEngine {
         }
 
         // 6. EXACT COMMIT POINT BARRIER: COMMIT_DECIDED (Spec §17.2)
-        PublishJournal::record_barrier(db_conn, batch_id, "COMMIT_DECIDED")?;
+        self.state_store
+            .record_publish_barrier(batch_id, "COMMIT_DECIDED")
+            .map_err(JournalError::from)?;
 
         // Fault injection after COMMIT_DECIDED
         if self.fault_point == PublishFaultPoint::CrashAfterCommitDecided {
@@ -316,14 +319,27 @@ impl PublishEngine {
         }
 
         // 7. Transition batch to Published
-        PublishJournal::record_barrier(db_conn, batch_id, "PUBLISHED")?;
+        self.state_store
+            .record_publish_barrier(batch_id, "PUBLISHED")
+            .map_err(JournalError::from)?;
         let _ = self
             .state_store
             .update_batch_state(batch_id, BatchState::Published);
 
         // 8. Clean up scratch files
-        self.cleanup_staging_files(db_conn, &staged_items)?;
+        self.cleanup_staging_files(&staged_items)?;
 
         Ok(())
+    }
+
+    /// Backwards-compatible entry point delegating all writes through `StateStoreWriter`.
+    pub fn publish_batch(
+        &self,
+        _db_conn: &Connection,
+        artifact: &CanonicalReviewArtifact,
+        approval: &HumanApprovalRecord,
+        baseline_hashes: &[(PathBuf, String)],
+    ) -> Result<(), PublishError> {
+        self.publish_batch_durable(artifact, approval, baseline_hashes)
     }
 }

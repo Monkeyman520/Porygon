@@ -336,10 +336,15 @@ fn open_confined_file_windows(
         };
 
         if status < 0 || child_handle.is_null() {
+            let ustatus = status as u32;
+            // STATUS_OBJECT_NAME_NOT_FOUND (0xC0000034) / STATUS_OBJECT_PATH_NOT_FOUND (0xC000003A)
+            if ustatus == 0xC000_0034 || ustatus == 0xC000_003A {
+                return Err(ConfinementError::NotFound(rel_path.display().to_string()));
+            }
             return Err(ConfinementError::VerificationFailed(format!(
                 "NtCreateFile parent-relative traversal failed for component '{}': NTSTATUS {:#X}",
                 name.to_string_lossy(),
-                status as u32
+                ustatus
             )));
         }
 

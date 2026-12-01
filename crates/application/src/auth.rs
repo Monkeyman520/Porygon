@@ -329,15 +329,9 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 fn getrandom_fill(buf: &mut [u8]) {
-    use std::io::Read;
-    if std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(buf))
-        .is_ok()
-    {
+    if getrandom::getrandom(buf).is_ok() {
         return;
     }
-    // Windows / fallback: mix time + pid into SHA-256. Good enough for per-daemon session MAC
-    // when a CSPRNG file is unavailable; production daemons should prefer platform RNG.
     let mut hasher = Sha256::new();
     hasher.update(OffsetDateTime::now_utc().unix_timestamp().to_le_bytes());
     hasher.update(std::process::id().to_le_bytes());
@@ -353,11 +347,17 @@ pub fn verify_method_permission(role: EndpointRole, method: &str) -> Result<(), 
         method,
         "register_project"
             | "approve_batch"
+            | "publish_batch"
             | "query_batch_trace"
             | "reveal_secret"
             | "reconcile_recovery"
             | "run_gc"
             | "enable_profile"
+            | "backup_create"
+            | "backup_verify"
+            | "get_review_artifact"
+            | "list_batches"
+            | "storage_status"
     );
 
     if is_control_method && role != EndpointRole::Control {

@@ -123,6 +123,21 @@ impl ApplicationRuntime {
 
     /// Startup reconciliation (Spec §16.3, §23, §24).
     pub fn run_startup_sequence(&self) -> Result<StartupReconciliationSummary, ApplicationError> {
+        self.run_startup_sequence_with_options(false)
+    }
+
+    /// Strict startup reconciliation for the runnable daemon lifecycle (Spec 0002 R1, E2E-3):
+    /// rejects a missing `audit.anchor` when the database already contains audit events or epoch > 1.
+    pub fn run_startup_sequence_strict(
+        &self,
+    ) -> Result<StartupReconciliationSummary, ApplicationError> {
+        self.run_startup_sequence_with_options(true)
+    }
+
+    fn run_startup_sequence_with_options(
+        &self,
+        strict_audit_anchor: bool,
+    ) -> Result<StartupReconciliationSummary, ApplicationError> {
         let mut summary = StartupReconciliationSummary::default();
 
         let integrity = self.state.check_integrity()?;
@@ -137,17 +152,22 @@ impl ApplicationRuntime {
             let (epoch, _nonce) = self.state.get_database_epoch()?;
             let (live_seq, live_hash) = self.state.get_latest_audit_checkpoint()?;
             let anchor = state_store::ExternalAuditAnchor::for_db_path(&self.state.db_path());
+            let verify_res = if strict_audit_anchor {
+                anchor.verify_live_tip_strict(live_seq, &live_hash, epoch)
+            } else {
+                anchor.verify_live_tip(live_seq, &live_hash, epoch)
+            };
+            verify_res.map_err(|e| ApplicationError::AuditAnchor(e.to_string()))?;
             anchor
-                .verify_live_tip(live_seq, &live_hash, epoch)
+                .store(&state_store::AuditAnchor {
+                    sequence: live_seq,
+                    hash: live_hash,
+                    database_epoch: epoch,
+                    updated_at: time::OffsetDateTime::now_utc()
+                        .format(&time::format_description::well_known::Rfc3339)
+                        .unwrap_or_default(),
+                })
                 .map_err(|e| ApplicationError::AuditAnchor(e.to_string()))?;
-            let _ = anchor.store(&state_store::AuditAnchor {
-                sequence: live_seq,
-                hash: live_hash,
-                database_epoch: epoch,
-                updated_at: time::OffsetDateTime::now_utc()
-                    .format(&time::format_description::well_known::Rfc3339)
-                    .unwrap_or_default(),
-            });
         }
 
         // Reclaim stale worker leases.
@@ -162,23 +182,30 @@ impl ApplicationRuntime {
                 None,
                 Some("{\"error\":\"Worker lease expired before completion\"}".to_string()),
             )?;
+            self.release_operation_permit(&op_id);
             summary.stale_leases_reclaimed += 1;
         }
 
         // Cross-store content reconciliation.
         summary.temporary_blobs_cleaned = self.content.cleanup_dangling_temporaries()? as usize;
 
-        // Publish recovery for pending journals.
+        // Publish recovery for pending journals — resolve each batch's actual workspace root from SQLite.
         if let Some(recovery) = &self.publish_recovery {
             let pending = self.state.get_pending_publish_barriers()?;
             summary.pending_batches_inspected = pending.len();
-            let blob_root = self.content.blob_root().to_path_buf();
             let db_path = self.state.db_path();
             for batch_id_str in &pending {
                 if let Ok(u) = uuid::Uuid::parse_str(batch_id_str) {
                     let batch_id = BatchId::from_uuid(u);
+                    let workspace_root = match self.state.get_batch(batch_id)? {
+                        Some(batch) => match self.state.get_workspace(batch.workspace_id)? {
+                            Some(ws) => PathBuf::from(ws.canonical_root),
+                            None => continue,
+                        },
+                        None => continue,
+                    };
                     if recovery
-                        .recover_batch(batch_id, &blob_root, &db_path)
+                        .recover_batch(batch_id, &workspace_root, &db_path)
                         .is_ok()
                     {
                         summary.publish_recovery_triggered += 1;
@@ -274,12 +301,44 @@ impl ApplicationRuntime {
         };
 
         let (op_id, state) = self.state.admit_operation(request)?;
-        self.active_permits.lock().unwrap().insert(op_id, permit);
+        // Never hold a permit for an already-terminal deduplicated operation.
+        let is_terminal = matches!(
+            state,
+            OperationState::Succeeded
+                | OperationState::Failed
+                | OperationState::Cancelled
+                | OperationState::RecoveryRequired
+        );
+        if !is_terminal {
+            self.active_permits.lock().unwrap().insert(op_id, permit);
+        }
         Ok((op_id, state))
     }
 
     pub fn release_operation_permit(&self, operation_id: &OperationId) {
         self.active_permits.lock().unwrap().remove(operation_id);
+    }
+
+    pub fn release_all_permits(&self) {
+        self.active_permits.lock().unwrap().clear();
+    }
+
+    pub fn flush_audit_anchor_and_checkpoint(&self) -> Result<(), ApplicationError> {
+        let (epoch, _nonce) = self.state.get_database_epoch()?;
+        let (live_seq, live_hash) = self.state.get_latest_audit_checkpoint()?;
+        let anchor = state_store::ExternalAuditAnchor::for_db_path(&self.state.db_path());
+        anchor
+            .store(&state_store::AuditAnchor {
+                sequence: live_seq,
+                hash: live_hash,
+                database_epoch: epoch,
+                updated_at: time::OffsetDateTime::now_utc()
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap_or_default(),
+            })
+            .map_err(|e| ApplicationError::AuditAnchor(e.to_string()))?;
+        self.state.wal_checkpoint()?;
+        Ok(())
     }
 
     pub fn trigger_graceful_shutdown(&self) {

@@ -293,6 +293,31 @@ pub const MIGRATIONS: &[Migration] = &[
               ALTER TABLE publish_journal ADD COLUMN intended_after_hash TEXT; \
               ALTER TABLE publish_journal ADD COLUMN target_existed INTEGER;",
     },
+    Migration {
+        version: 10,
+        name: "operation_payloads_and_approvals",
+        sql: r#"
+        ALTER TABLE operations ADD COLUMN method TEXT;
+        ALTER TABLE operations ADD COLUMN payload_json TEXT;
+
+        CREATE TABLE IF NOT EXISTS approvals (
+            approval_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(project_id),
+            workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+            batch_id TEXT NOT NULL REFERENCES batches(batch_id),
+            manifest_digest TEXT NOT NULL,
+            review_artifact_digest TEXT NOT NULL,
+            approved_by TEXT NOT NULL,
+            user_presence_method TEXT NOT NULL,
+            acknowledged_truncation INTEGER NOT NULL DEFAULT 0,
+            expires_at TEXT NOT NULL,
+            revoked_at TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_approvals_batch ON approvals(batch_id);
+        "#,
+    },
 ];
 
 pub fn compute_checksum(sql: &str) -> String {

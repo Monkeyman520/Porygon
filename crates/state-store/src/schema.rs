@@ -1,4 +1,4 @@
-use domain::{BatchId, ClientRequestId, OperationId, ProjectId, WorkspaceId};
+use domain::{BatchId, ClientRequestId, OperationId, OperationState, ProjectId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
 /// Strongly-typed admission request payload for durable operation ingestion.
@@ -12,6 +12,16 @@ pub struct AdmissionRequest {
     pub principal: String,
     pub capability_audience: String,
     pub request_digest: String,
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
+    pub payload_json: Option<String>,
+    #[serde(default = "default_initial_operation_state")]
+    pub initial_state: OperationState,
+}
+
+fn default_initial_operation_state() -> OperationState {
+    OperationState::Received
 }
 
 impl AdmissionRequest {
@@ -32,6 +42,9 @@ impl AdmissionRequest {
             principal: principal.into(),
             capability_audience: capability_audience.into(),
             request_digest: request_digest.into(),
+            method: None,
+            payload_json: None,
+            initial_state: OperationState::Received,
         }
     }
 
@@ -42,6 +55,21 @@ impl AdmissionRequest {
 
     pub fn with_batch(mut self, batch_id: BatchId) -> Self {
         self.batch_id = Some(batch_id);
+        self
+    }
+
+    pub fn with_method(mut self, method: impl Into<String>) -> Self {
+        self.method = Some(method.into());
+        self
+    }
+
+    pub fn with_payload_json(mut self, payload_json: impl Into<String>) -> Self {
+        self.payload_json = Some(payload_json.into());
+        self
+    }
+
+    pub fn with_initial_state(mut self, initial_state: OperationState) -> Self {
+        self.initial_state = initial_state;
         self
     }
 }
@@ -91,6 +119,10 @@ pub struct OperationRecord {
     pub principal: String,
     pub capability_audience: String,
     pub request_digest: String,
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
+    pub payload_json: Option<String>,
     pub state: domain::OperationState,
     pub claim_generation: u64,
     pub worker_lease_until: Option<String>,
@@ -98,6 +130,104 @@ pub struct OperationRecord {
     pub error_json: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// Snapshot of a registered project stored in SQLite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRecord {
+    pub project_id: ProjectId,
+    pub name: String,
+    pub created_at: String,
+}
+
+/// Snapshot of a registered workspace stored in SQLite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRecord {
+    pub workspace_id: WorkspaceId,
+    pub project_id: ProjectId,
+    pub canonical_root: String,
+    pub volume_id: String,
+    pub security_grade: String,
+    pub git_commit_hash: Option<String>,
+    pub created_at: String,
+}
+
+/// Durable human approval record stored in SQLite (Spec §18, ADR 0002).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalRecord {
+    pub approval_id: String,
+    pub project_id: ProjectId,
+    pub workspace_id: WorkspaceId,
+    pub batch_id: BatchId,
+    pub manifest_digest: String,
+    pub review_artifact_digest: String,
+    pub approved_by: String,
+    pub user_presence_method: String,
+    pub acknowledged_truncation: bool,
+    pub expires_at: String,
+    pub revoked_at: Option<String>,
+    pub created_at: String,
+}
+
+/// Summary of referenced blob storage tracked in SQLite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct StorageSummary {
+    pub blob_count: u64,
+    pub total_bytes: u64,
+}
+
+/// Per-attempt output stream chunk stored in SQLite (Spec §22).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputStreamRecord {
+    pub chunk_id: String,
+    pub operation_id: OperationId,
+    pub attempt_id: String,
+    pub stream_kind: String,
+    pub sequence: u64,
+    pub byte_count: u64,
+    pub chunk_digest: String,
+    pub payload_bytes: Vec<u8>,
+    pub status: String,
+    pub created_at: String,
+}
+
+/// Durable audit event record stored in SQLite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditEventRecord {
+    pub event_id: String,
+    pub sequence: u64,
+    pub operation_id: Option<OperationId>,
+    pub batch_id: Option<BatchId>,
+    pub event_type: String,
+    pub payload_json: String,
+    pub prev_hash: String,
+    pub hash: String,
+    pub created_at: String,
+}
+
+/// Target identity evidence row for `publish_journal` (Spec §17).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TargetIdentityEvidenceRow {
+    pub target_volume_id: Option<String>,
+    pub target_file_id: Option<String>,
+    pub observed_before_hash: Option<String>,
+    pub intended_after_hash: Option<String>,
+    pub target_existed: Option<bool>,
+}
+
+/// Durable per-file record in `publish_journal` (Spec §17).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishFileRow {
+    pub journal_id: String,
+    pub batch_id: BatchId,
+    pub relative_path: String,
+    pub change_type: String,
+    pub before_blob: Option<String>,
+    pub after_blob: Option<String>,
+    pub backup_path: Option<String>,
+    pub temporary_path: Option<String>,
+    pub step: String,
+    pub evidence: TargetIdentityEvidenceRow,
 }
 
 /// Snapshot of a batch record stored in SQLite (Spec §10.1).

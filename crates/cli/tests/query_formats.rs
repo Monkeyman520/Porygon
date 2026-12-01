@@ -28,6 +28,8 @@ fn test_query_formats_json_and_table_parity() {
                 attempt_id: Some("att-1".to_string()),
             }],
         }],
+        approvals: Vec::new(),
+        audit_events: Vec::new(),
     };
 
     // 1. JSON format verification

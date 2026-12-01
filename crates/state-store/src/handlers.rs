@@ -167,12 +167,13 @@ pub fn admit_operation(
             }
 
             let now = current_timestamp_rfc3339();
+            let initial_state = request.initial_state;
             conn.execute(
                 "INSERT INTO operations (
                     operation_id, project_id, workspace_id, batch_id,
                     client_request_id, principal, capability_audience,
-                    request_digest, state, claim_generation, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'RECEIVED', 0, ?9, ?10)",
+                    request_digest, method, payload_json, state, claim_generation, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12, ?13)",
                 params![
                     request.operation_id.to_string(),
                     request.project_id.to_string(),
@@ -182,11 +183,14 @@ pub fn admit_operation(
                     request.principal,
                     request.capability_audience,
                     request.request_digest,
+                    request.method,
+                    request.payload_json,
+                    initial_state.as_db_str(),
                     now,
                     now
                 ],
             )?;
-            Ok((request.operation_id, OperationState::Received))
+            Ok((request.operation_id, initial_state))
         }
         Err(e) => Err(StateStoreError::Sqlite(e)),
     }
@@ -555,4 +559,309 @@ pub fn advance_database_epoch(conn: &mut Connection, nonce: &str) -> Result<u64,
     let mut stmt = conn.prepare("SELECT epoch_counter FROM database_epoch WHERE id = 1")?;
     let counter: i64 = stmt.query_row([], |r| r.get(0))?;
     Ok(counter as u64)
+}
+
+/// Atomically claims the oldest `QUEUED` operation using monotonic `claim_generation` CAS.
+pub fn claim_next_queued_operation(
+    conn: &mut Connection,
+    lease_seconds: u64,
+) -> Result<Option<(crate::schema::OperationRecord, ClaimGeneration)>, StateStoreError> {
+    let tx = conn.transaction()?;
+    let candidate = {
+        let mut stmt = tx.prepare(
+            "SELECT operation_id, project_id, workspace_id, batch_id, client_request_id,
+                    principal, capability_audience, request_digest, method, payload_json,
+                    claim_generation, result_json, error_json, created_at
+             FROM operations
+             WHERE state = 'QUEUED'
+             ORDER BY created_at ASC, rowid ASC
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query([])?;
+        if let Some(r) = rows.next()? {
+            Some((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, Option<String>>(9)?,
+                r.get::<_, i64>(10)? as u64,
+                r.get::<_, Option<String>>(11)?,
+                r.get::<_, Option<String>>(12)?,
+                r.get::<_, String>(13)?,
+            ))
+        } else {
+            None
+        }
+    };
+
+    let Some((
+        op_id_str,
+        proj_id_str,
+        ws_id_str,
+        b_id_str,
+        client_req_str,
+        principal,
+        capability_audience,
+        request_digest,
+        method,
+        payload_json,
+        current_gen,
+        result_json,
+        error_json,
+        created_at,
+    )) = candidate
+    else {
+        return Ok(None);
+    };
+
+    let next_gen = ClaimGeneration::new(current_gen).next();
+    let now = OffsetDateTime::now_utc();
+    let lease_until = (now + time::Duration::seconds(lease_seconds as i64))
+        .format(&Rfc3339)
+        .unwrap_or_default();
+    let now_str = now.format(&Rfc3339).unwrap_or_default();
+
+    let rows = tx.execute(
+        "UPDATE operations
+         SET state = 'CLAIMED', claim_generation = ?1, worker_lease_until = ?2, updated_at = ?3
+         WHERE operation_id = ?4 AND state = 'QUEUED' AND claim_generation = ?5",
+        params![
+            next_gen.as_u64(),
+            lease_until,
+            now_str,
+            op_id_str,
+            current_gen
+        ],
+    )?;
+
+    if rows == 0 {
+        return Ok(None);
+    }
+
+    tx.commit()?;
+
+    let operation_id = uuid::Uuid::parse_str(&op_id_str)
+        .map(OperationId::from_uuid)
+        .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid operation_id UUID: {e}")))?;
+    let project_id = uuid::Uuid::parse_str(&proj_id_str)
+        .map(ProjectId::from_uuid)
+        .map_err(|e| StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}")))?;
+    let workspace_id = match ws_id_str {
+        Some(s) => Some(
+            uuid::Uuid::parse_str(&s)
+                .map(WorkspaceId::from_uuid)
+                .map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid workspace_id UUID: {e}"))
+                })?,
+        ),
+        None => None,
+    };
+    let batch_id = match b_id_str {
+        Some(s) => Some(
+            uuid::Uuid::parse_str(&s)
+                .map(BatchId::from_uuid)
+                .map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid batch_id UUID: {e}"))
+                })?,
+        ),
+        None => None,
+    };
+
+    let record = crate::schema::OperationRecord {
+        operation_id,
+        project_id,
+        workspace_id,
+        batch_id,
+        client_request_id: domain::ClientRequestId::new(client_req_str),
+        principal,
+        capability_audience,
+        request_digest,
+        method,
+        payload_json,
+        state: OperationState::Claimed,
+        claim_generation: next_gen.as_u64(),
+        worker_lease_until: Some(lease_until),
+        result_json,
+        error_json,
+        created_at,
+        updated_at: now_str,
+    };
+
+    Ok(Some((record, next_gen)))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn append_output_stream_chunk(
+    conn: &mut Connection,
+    operation_id: OperationId,
+    expected_generation: ClaimGeneration,
+    attempt_id: &str,
+    stream_kind: &str,
+    sequence: u64,
+    payload_bytes: &[u8],
+    status: &str,
+) -> Result<String, StateStoreError> {
+    let mut stmt =
+        conn.prepare("SELECT claim_generation FROM operations WHERE operation_id = ?1")?;
+    let current_gen: u64 = stmt
+        .query_row(params![operation_id.to_string()], |row| row.get(0))
+        .map_err(|_| StateStoreError::OperationNotFound(operation_id.to_string()))?;
+    if current_gen != expected_generation.as_u64() {
+        return Err(StateStoreError::FencingViolation {
+            current_gen,
+            attempted_gen: expected_generation.as_u64(),
+        });
+    }
+
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(payload_bytes);
+    let chunk_digest = hex::encode(hasher.finalize());
+    let chunk_id = format!("chk-{}", uuid::Uuid::now_v7());
+    let now = current_timestamp_rfc3339();
+
+    conn.execute(
+        "INSERT INTO output_streams (
+            chunk_id, operation_id, attempt_id, stream_kind, sequence,
+            byte_count, chunk_digest, payload_bytes, status, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            chunk_id,
+            operation_id.to_string(),
+            attempt_id,
+            stream_kind,
+            sequence as i64,
+            payload_bytes.len() as i64,
+            chunk_digest,
+            payload_bytes,
+            status,
+            now
+        ],
+    )?;
+
+    Ok(chunk_id)
+}
+
+pub fn record_approval(
+    conn: &mut Connection,
+    approval: &crate::schema::ApprovalRecord,
+) -> Result<(), StateStoreError> {
+    conn.execute(
+        "INSERT INTO approvals (
+            approval_id, project_id, workspace_id, batch_id,
+            manifest_digest, review_artifact_digest, approved_by,
+            user_presence_method, acknowledged_truncation, expires_at, revoked_at, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            approval.approval_id,
+            approval.project_id.to_string(),
+            approval.workspace_id.to_string(),
+            approval.batch_id.to_string(),
+            approval.manifest_digest,
+            approval.review_artifact_digest,
+            approval.approved_by,
+            approval.user_presence_method,
+            if approval.acknowledged_truncation {
+                1i64
+            } else {
+                0i64
+            },
+            approval.expires_at,
+            approval.revoked_at,
+            approval.created_at
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn record_publish_barrier(
+    conn: &mut Connection,
+    batch_id: BatchId,
+    barrier: &str,
+) -> Result<(), StateStoreError> {
+    let now = current_timestamp_rfc3339();
+    conn.execute(
+        "INSERT INTO publish_barriers (batch_id, barrier, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(batch_id) DO UPDATE SET barrier = ?2, updated_at = ?4",
+        params![batch_id.to_string(), barrier, now, now],
+    )?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn record_publish_file_prepared(
+    conn: &mut Connection,
+    batch_id: BatchId,
+    relative_path: &str,
+    change_type: &str,
+    before_blob: Option<&str>,
+    after_blob: Option<&str>,
+    backup_path: Option<&str>,
+    temporary_path: Option<&str>,
+    evidence: &crate::schema::TargetIdentityEvidenceRow,
+) -> Result<String, StateStoreError> {
+    let journal_id = format!("pj-{}", uuid::Uuid::now_v7());
+    let now = current_timestamp_rfc3339();
+    conn.execute(
+        "INSERT INTO publish_journal (
+            journal_id, batch_id, relative_path, change_type, before_blob, after_blob,
+            backup_path, temporary_path, step, created_at, updated_at,
+            target_volume_id, target_file_id, observed_before_hash, intended_after_hash, target_existed
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'PREPARED', ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        params![
+            journal_id,
+            batch_id.to_string(),
+            relative_path,
+            change_type,
+            before_blob,
+            after_blob,
+            backup_path,
+            temporary_path,
+            now,
+            now,
+            evidence.target_volume_id,
+            evidence.target_file_id,
+            evidence.observed_before_hash,
+            evidence.intended_after_hash,
+            evidence.target_existed.map(|b| b as i64),
+        ],
+    )?;
+    Ok(journal_id)
+}
+
+pub fn update_publish_file_step(
+    conn: &mut Connection,
+    journal_id: &str,
+    step: &str,
+) -> Result<(), StateStoreError> {
+    let now = current_timestamp_rfc3339();
+    conn.execute(
+        "UPDATE publish_journal SET step = ?1, updated_at = ?2 WHERE journal_id = ?3",
+        params![step, now, journal_id],
+    )?;
+    Ok(())
+}
+
+pub fn delete_blob_reference(
+    conn: &mut Connection,
+    project_id: ProjectId,
+    digest: &str,
+) -> Result<(), StateStoreError> {
+    conn.execute(
+        "DELETE FROM blobs WHERE project_id = ?1 AND blob_digest = ?2",
+        params![project_id.to_string(), digest],
+    )?;
+    Ok(())
+}
+
+pub fn wal_checkpoint(conn: &mut Connection) -> Result<(), StateStoreError> {
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+    Ok(())
 }

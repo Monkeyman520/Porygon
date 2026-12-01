@@ -10,6 +10,8 @@ use time::format_description::well_known::Rfc3339;
 pub enum JournalError {
     #[error("SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    #[error("State store error: {0}")]
+    StateStore(#[from] state_store::StateStoreError),
     #[error("Journal entry not found: {0}")]
     NotFound(String),
 }

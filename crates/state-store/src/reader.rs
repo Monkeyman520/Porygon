@@ -199,8 +199,9 @@ impl StateStoreReader {
         let conn = self.open_connection()?;
         let mut stmt = conn.prepare(
             "SELECT operation_id, project_id, workspace_id, batch_id, client_request_id,
-                    principal, capability_audience, request_digest, state, claim_generation,
-                    worker_lease_until, result_json, error_json, created_at, updated_at
+                    principal, capability_audience, request_digest, method, payload_json,
+                    state, claim_generation, worker_lease_until, result_json, error_json,
+                    created_at, updated_at
              FROM operations WHERE operation_id = ?1",
         )?;
         let mut rows = stmt.query(rusqlite::params![operation_id.to_string()])?;
@@ -213,13 +214,15 @@ impl StateStoreReader {
             let principal: String = r.get(5)?;
             let capability_audience: String = r.get(6)?;
             let request_digest: String = r.get(7)?;
-            let state_str: String = r.get(8)?;
-            let claim_generation: u64 = r.get::<_, i64>(9)? as u64;
-            let worker_lease_until: Option<String> = r.get(10)?;
-            let result_json: Option<String> = r.get(11)?;
-            let error_json: Option<String> = r.get(12)?;
-            let created_at: String = r.get(13)?;
-            let updated_at: String = r.get(14)?;
+            let method: Option<String> = r.get(8)?;
+            let payload_json: Option<String> = r.get(9)?;
+            let state_str: String = r.get(10)?;
+            let claim_generation: u64 = r.get::<_, i64>(11)? as u64;
+            let worker_lease_until: Option<String> = r.get(12)?;
+            let result_json: Option<String> = r.get(13)?;
+            let error_json: Option<String> = r.get(14)?;
+            let created_at: String = r.get(15)?;
+            let updated_at: String = r.get(16)?;
 
             let op_state = domain::OperationState::from_db_str(&state_str)
                 .map_err(|e| StateStoreError::MalformedRecord(e.to_string()))?;
@@ -262,6 +265,8 @@ impl StateStoreReader {
                 principal,
                 capability_audience,
                 request_digest,
+                method,
+                payload_json,
                 state: op_state,
                 claim_generation,
                 worker_lease_until,
@@ -357,5 +362,358 @@ impl StateStoreReader {
         } else {
             Ok(None)
         }
+    }
+
+    /// Queries a workspace record by WorkspaceId.
+    pub fn get_workspace(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<Option<crate::schema::WorkspaceRecord>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT workspace_id, project_id, canonical_root, volume_id, security_grade, git_commit_hash, created_at
+             FROM workspaces WHERE workspace_id = ?1",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![workspace_id.to_string()])?;
+        if let Some(r) = rows.next()? {
+            let ws_str: String = r.get(0)?;
+            let proj_str: String = r.get(1)?;
+            Ok(Some(crate::schema::WorkspaceRecord {
+                workspace_id: WorkspaceId::from_uuid(uuid::Uuid::parse_str(&ws_str).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid workspace_id UUID: {e}")),
+                )?),
+                project_id: ProjectId::from_uuid(uuid::Uuid::parse_str(&proj_str).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}")),
+                )?),
+                canonical_root: r.get(2)?,
+                volume_id: r.get(3)?,
+                security_grade: r.get(4)?,
+                git_commit_hash: r.get(5)?,
+                created_at: r.get(6)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Queries the primary (most recently registered) workspace for a given project.
+    pub fn get_workspace_for_project(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<Option<crate::schema::WorkspaceRecord>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT workspace_id, project_id, canonical_root, volume_id, security_grade, git_commit_hash, created_at
+             FROM workspaces WHERE project_id = ?1 ORDER BY created_at DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![project_id.to_string()])?;
+        if let Some(r) = rows.next()? {
+            let ws_str: String = r.get(0)?;
+            let proj_str: String = r.get(1)?;
+            Ok(Some(crate::schema::WorkspaceRecord {
+                workspace_id: WorkspaceId::from_uuid(uuid::Uuid::parse_str(&ws_str).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid workspace_id UUID: {e}")),
+                )?),
+                project_id: ProjectId::from_uuid(uuid::Uuid::parse_str(&proj_str).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}")),
+                )?),
+                canonical_root: r.get(2)?,
+                volume_id: r.get(3)?,
+                security_grade: r.get(4)?,
+                git_commit_hash: r.get(5)?,
+                created_at: r.get(6)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Lists all registered projects.
+    pub fn list_projects(&self) -> Result<Vec<crate::schema::ProjectRecord>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT project_id, name, created_at FROM projects ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id_str, name, created_at) = row?;
+            let project_id = ProjectId::from_uuid(uuid::Uuid::parse_str(&id_str).map_err(|e| {
+                StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}"))
+            })?);
+            out.push(crate::schema::ProjectRecord {
+                project_id,
+                name,
+                created_at,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Lists batches, optionally filtered by project_id, ordered newest first.
+    pub fn list_batches(
+        &self,
+        project_id: Option<ProjectId>,
+    ) -> Result<Vec<BatchRecord>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let sql = if project_id.is_some() {
+            "SELECT batch_id, workspace_id, project_id, state, base_commit_hash, head_revision, created_at, updated_at
+             FROM batches WHERE project_id = ?1 ORDER BY created_at DESC"
+        } else {
+            "SELECT batch_id, workspace_id, project_id, state, base_commit_hash, head_revision, created_at, updated_at
+             FROM batches ORDER BY created_at DESC"
+        };
+        let mut stmt = conn.prepare(sql)?;
+        let mut rows = match project_id {
+            Some(pid) => stmt.query(rusqlite::params![pid.to_string()])?,
+            None => stmt.query([])?,
+        };
+        let mut out = Vec::new();
+        while let Some(r) = rows.next()? {
+            let b_id_str: String = r.get(0)?;
+            let ws_id_str: String = r.get(1)?;
+            let proj_id_str: String = r.get(2)?;
+            let state_str: String = r.get(3)?;
+            out.push(BatchRecord {
+                batch_id: BatchId::from_uuid(uuid::Uuid::parse_str(&b_id_str).map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid batch_id UUID: {e}"))
+                })?),
+                workspace_id: WorkspaceId::from_uuid(uuid::Uuid::parse_str(&ws_id_str).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid workspace_id UUID: {e}")),
+                )?),
+                project_id: ProjectId::from_uuid(uuid::Uuid::parse_str(&proj_id_str).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}")),
+                )?),
+                state: domain::BatchState::from_db_str(&state_str)
+                    .map_err(|e| StateStoreError::MalformedRecord(e.to_string()))?,
+                base_commit_hash: r.get(4)?,
+                head_revision: r.get::<_, i64>(5)? as u64,
+                created_at: r.get(6)?,
+                updated_at: r.get(7)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Queries the most recent approval record for a batch.
+    pub fn get_latest_approval_for_batch(
+        &self,
+        batch_id: BatchId,
+    ) -> Result<Option<crate::schema::ApprovalRecord>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT approval_id, project_id, workspace_id, batch_id, manifest_digest,
+                    review_artifact_digest, approved_by, user_presence_method,
+                    acknowledged_truncation, expires_at, revoked_at, created_at
+             FROM approvals WHERE batch_id = ?1 ORDER BY created_at DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![batch_id.to_string()])?;
+        if let Some(r) = rows.next()? {
+            let proj_str: String = r.get(1)?;
+            let ws_str: String = r.get(2)?;
+            let b_str: String = r.get(3)?;
+            Ok(Some(crate::schema::ApprovalRecord {
+                approval_id: r.get(0)?,
+                project_id: ProjectId::from_uuid(uuid::Uuid::parse_str(&proj_str).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}")),
+                )?),
+                workspace_id: WorkspaceId::from_uuid(uuid::Uuid::parse_str(&ws_str).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid workspace_id UUID: {e}")),
+                )?),
+                batch_id: BatchId::from_uuid(uuid::Uuid::parse_str(&b_str).map_err(|e| {
+                    StateStoreError::MalformedRecord(format!("Invalid batch_id UUID: {e}"))
+                })?),
+                manifest_digest: r.get(4)?,
+                review_artifact_digest: r.get(5)?,
+                approved_by: r.get(6)?,
+                user_presence_method: r.get(7)?,
+                acknowledged_truncation: r.get::<_, i64>(8)? != 0,
+                expires_at: r.get(9)?,
+                revoked_at: r.get(10)?,
+                created_at: r.get(11)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Queries output stream chunks for an operation ordered by sequence.
+    pub fn get_output_streams_for_operation(
+        &self,
+        operation_id: OperationId,
+    ) -> Result<Vec<crate::schema::OutputStreamRecord>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT chunk_id, attempt_id, stream_kind, sequence, byte_count, chunk_digest,
+                    payload_bytes, status, created_at
+             FROM output_streams WHERE operation_id = ?1 ORDER BY sequence ASC",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![operation_id.to_string()], |r| {
+            Ok(crate::schema::OutputStreamRecord {
+                chunk_id: r.get(0)?,
+                operation_id,
+                attempt_id: r.get(1)?,
+                stream_kind: r.get(2)?,
+                sequence: r.get::<_, i64>(3)? as u64,
+                byte_count: r.get::<_, i64>(4)? as u64,
+                chunk_digest: r.get(5)?,
+                payload_bytes: r.get::<_, Option<Vec<u8>>>(6)?.unwrap_or_default(),
+                status: r.get(7)?,
+                created_at: r.get(8)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Lists audit events for a specific batch (ordered by sequence).
+    pub fn list_audit_events_for_batch(
+        &self,
+        batch_id: BatchId,
+    ) -> Result<Vec<crate::schema::AuditEventRecord>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT event_id, sequence, operation_id, batch_id, event_type, payload_json, prev_hash, hash, created_at
+             FROM audit_events WHERE batch_id = ?1 ORDER BY sequence ASC",
+        )?;
+        let mut rows = stmt.query(rusqlite::params![batch_id.to_string()])?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next()? {
+            let op_str: Option<String> = r.get(2)?;
+            let b_str: Option<String> = r.get(3)?;
+            let operation_id = match op_str {
+                Some(s) => Some(OperationId::from_uuid(uuid::Uuid::parse_str(&s).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid operation_id UUID: {e}")),
+                )?)),
+                None => None,
+            };
+            let b_id = match b_str {
+                Some(s) => Some(BatchId::from_uuid(uuid::Uuid::parse_str(&s).map_err(
+                    |e| StateStoreError::MalformedRecord(format!("Invalid batch_id UUID: {e}")),
+                )?)),
+                None => None,
+            };
+            out.push(crate::schema::AuditEventRecord {
+                event_id: r.get(0)?,
+                sequence: r.get::<_, i64>(1)? as u64,
+                operation_id,
+                batch_id: b_id,
+                event_type: r.get(4)?,
+                payload_json: r.get(5)?,
+                prev_hash: r.get(6)?,
+                hash: r.get(7)?,
+                created_at: r.get(8)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Queries total blob count and byte usage recorded in SQLite.
+    pub fn get_storage_summary(&self) -> Result<crate::schema::StorageSummary, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare("SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM blobs")?;
+        let (count, total): (i64, i64) = stmt.query_row([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(crate::schema::StorageSummary {
+            blob_count: count as u64,
+            total_bytes: total as u64,
+        })
+    }
+
+    /// Returns all blob digests actively referenced by `baseline_entries`, `change_blobs`, or `publish_journal`.
+    pub fn get_all_referenced_blob_digests(
+        &self,
+    ) -> Result<std::collections::HashSet<String>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut set = std::collections::HashSet::new();
+        for sql in [
+            "SELECT blob_digest FROM baseline_entries WHERE blob_digest IS NOT NULL",
+            "SELECT before_blob FROM change_blobs WHERE before_blob IS NOT NULL",
+            "SELECT after_blob FROM change_blobs WHERE after_blob IS NOT NULL",
+            "SELECT patch_blob FROM change_blobs WHERE patch_blob IS NOT NULL",
+            "SELECT before_blob FROM publish_journal WHERE before_blob IS NOT NULL",
+            "SELECT after_blob FROM publish_journal WHERE after_blob IS NOT NULL",
+        ] {
+            let mut stmt = conn.prepare(sql)?;
+            let mut rows = stmt.query([])?;
+            while let Some(r) = rows.next()? {
+                let d: String = r.get(0)?;
+                set.insert(d);
+            }
+        }
+        Ok(set)
+    }
+
+    /// Returns all `(project_id, blob_digest)` rows in `blobs`.
+    pub fn list_all_blob_references(
+        &self,
+    ) -> Result<Vec<(ProjectId, String, u64)>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare("SELECT project_id, blob_digest, size_bytes FROM blobs")?;
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next()? {
+            let proj_str: String = r.get(0)?;
+            let pid = ProjectId::from_uuid(uuid::Uuid::parse_str(&proj_str).map_err(|e| {
+                StateStoreError::MalformedRecord(format!("Invalid project_id UUID: {e}"))
+            })?);
+            out.push((pid, r.get(1)?, r.get::<_, i64>(2)? as u64));
+        }
+        Ok(out)
+    }
+
+    /// Queries the current publish barrier for a batch.
+    pub fn get_publish_barrier(
+        &self,
+        batch_id: BatchId,
+    ) -> Result<Option<String>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare("SELECT barrier FROM publish_barriers WHERE batch_id = ?1")?;
+        let mut rows = stmt.query(rusqlite::params![batch_id.to_string()])?;
+        if let Some(r) = rows.next()? {
+            Ok(Some(r.get(0)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Lists all `publish_journal` rows for a batch ordered by creation time.
+    pub fn list_publish_files_for_batch(
+        &self,
+        batch_id: BatchId,
+    ) -> Result<Vec<crate::schema::PublishFileRow>, StateStoreError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT journal_id, relative_path, change_type, before_blob, after_blob,
+                    backup_path, temporary_path, step,
+                    target_volume_id, target_file_id, observed_before_hash, intended_after_hash, target_existed
+             FROM publish_journal WHERE batch_id = ?1 ORDER BY created_at ASC",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![batch_id.to_string()], |r| {
+            let target_existed: Option<i64> = r.get(12)?;
+            Ok(crate::schema::PublishFileRow {
+                journal_id: r.get(0)?,
+                batch_id,
+                relative_path: r.get(1)?,
+                change_type: r.get(2)?,
+                before_blob: r.get(3)?,
+                after_blob: r.get(4)?,
+                backup_path: r.get(5)?,
+                temporary_path: r.get(6)?,
+                step: r.get(7)?,
+                evidence: crate::schema::TargetIdentityEvidenceRow {
+                    target_volume_id: r.get(8)?,
+                    target_file_id: r.get(9)?,
+                    observed_before_hash: r.get(10)?,
+                    intended_after_hash: r.get(11)?,
+                    target_existed: target_existed.map(|v| v != 0),
+                },
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 }

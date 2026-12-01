@@ -68,7 +68,11 @@ fn test_migrations_fresh_and_incremental_v2_to_v3() {
         .prepare("SELECT max(version) FROM _schema_migrations")
         .unwrap();
     let max_v: u32 = stmt.query_row([], |r| r.get(0)).unwrap();
-    assert_eq!(max_v, 9);
+    assert_eq!(max_v, 10);
+    let op_payload_cols = reader.prepare("SELECT method, payload_json FROM operations");
+    assert!(op_payload_cols.is_ok());
+    let approvals_tbl = reader.prepare("SELECT approval_id, review_artifact_digest FROM approvals");
+    assert!(approvals_tbl.is_ok());
 
     let batch_head_col = reader.prepare("SELECT head_revision FROM batches");
     assert!(batch_head_col.is_ok());

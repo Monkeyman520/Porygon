@@ -3,10 +3,13 @@
 //! Domain stays pure. The daemon composition root wires concrete implementations
 //! into [`crate::runtime::ApplicationRuntime`].
 
-use domain::{BatchId, ClaimGeneration, ClientRequestId, OperationId, OperationState, ProjectId};
+use domain::{
+    BatchId, ClaimGeneration, ClientRequestId, OperationId, OperationState, ProjectId, WorkspaceId,
+};
 use project_registry::{RegisteredWorkspace, RegistryError};
 use state_store::{
     AdmissionRequest, BatchRecord, OperationRecord, StateStoreError, StateStoreWriter,
+    WorkspaceRecord,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,6 +35,18 @@ pub trait DurableStatePort: Send + Sync {
     ) -> Result<Option<OperationRecord>, StateStoreError>;
 
     fn get_batch(&self, batch_id: BatchId) -> Result<Option<BatchRecord>, StateStoreError>;
+
+    fn get_workspace(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<Option<WorkspaceRecord>, StateStoreError>;
+
+    fn get_workspace_for_project(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<Option<WorkspaceRecord>, StateStoreError>;
+
+    fn wal_checkpoint(&self) -> Result<(), StateStoreError>;
 
     /// SQLite file path (for external audit anchor placement).
     fn db_path(&self) -> PathBuf;
@@ -143,6 +158,24 @@ impl DurableStatePort for StateStorePort {
 
     fn get_batch(&self, batch_id: BatchId) -> Result<Option<BatchRecord>, StateStoreError> {
         self.writer.reader().get_batch(batch_id)
+    }
+
+    fn get_workspace(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<Option<WorkspaceRecord>, StateStoreError> {
+        self.writer.reader().get_workspace(workspace_id)
+    }
+
+    fn get_workspace_for_project(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<Option<WorkspaceRecord>, StateStoreError> {
+        self.writer.reader().get_workspace_for_project(project_id)
+    }
+
+    fn wal_checkpoint(&self) -> Result<(), StateStoreError> {
+        self.writer.wal_checkpoint()
     }
 
     fn db_path(&self) -> PathBuf {
