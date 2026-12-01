@@ -47,7 +47,7 @@ pub fn handle_batch(
         }
     };
 
-    let resp = client.call(method, target_batch_id, client_request_id, payload)?;
+    let resp = client.call_and_wait(method, target_batch_id, client_request_id, payload)?;
 
     Ok(serde_json::json!({
         "operation_id": resp.operation_id.map(|id| id.to_string()),

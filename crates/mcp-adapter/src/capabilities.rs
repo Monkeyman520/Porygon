@@ -24,6 +24,7 @@ impl CapabilityRegistry {
                     "type": "object",
                     "properties": {
                         "path": { "type": "string", "description": "Project-relative path" },
+                        "batch_id": { "type": "string", "description": "Optional explicit batch UUID (defaults to active batch)" },
                         "byte_range": { "type": "array", "items": { "type": "integer" } },
                         "line_range": { "type": "array", "items": { "type": "integer" } }
                     },
@@ -37,8 +38,11 @@ impl CapabilityRegistry {
                     "type": "object",
                     "properties": {
                         "path": { "type": "string", "description": "Project-relative path" },
-                        "expected_before_token": { "type": "string", "description": "Expected prior blob hash or 'nonexistent'" },
-                        "content": { "type": "string", "description": "File text content" }
+                        "batch_id": { "type": "string", "description": "Optional explicit batch UUID (defaults to active batch)" },
+                        "expected_before_token": { "type": "string", "description": "Expected prior version token or 'nonexistent'" },
+                        "content": { "type": "string", "description": "File text content" },
+                        "action": { "type": "string", "enum": ["create", "replace", "patch", "delete"], "description": "Optional explicit write action" },
+                        "search_content": { "type": "string", "description": "Unique search text when action is 'patch'" }
                     },
                     "required": ["path", "expected_before_token", "content"]
                 }),
@@ -49,7 +53,8 @@ impl CapabilityRegistry {
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "action": { "type": "string", "enum": ["status", "diff", "head_commit"] }
+                        "action": { "type": "string", "enum": ["status", "diff", "head_commit", "log"] },
+                        "batch_id": { "type": "string", "description": "Optional explicit batch UUID" }
                     },
                     "required": ["action"]
                 }),

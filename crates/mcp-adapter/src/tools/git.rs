@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitArgs {
     pub action: String,
+    pub batch_id: Option<String>,
 }
 
 pub fn handle_git(
@@ -19,14 +20,24 @@ pub fn handle_git(
             message: e.to_string(),
         })?;
 
+    let target_batch = match args.batch_id {
+        Some(ref b) => Some(BatchId::from_uuid(uuid::Uuid::parse_str(b).map_err(
+            |e| AgentClientError::Daemon {
+                code: "INVALID_ARGUMENTS".to_string(),
+                message: format!("Invalid batch_id: {e}"),
+            },
+        )?)),
+        None => batch_id,
+    };
+
     let method = match args.action.as_str() {
-        "status" | "diff" | "head_commit" => "git_inspect",
+        "status" | "diff" | "head_commit" | "log" => "git_inspect",
         _ => "git",
     };
 
-    let resp = client.call(
+    let resp = client.call_and_wait(
         method,
-        batch_id,
+        target_batch,
         client_request_id,
         serde_json::json!({
             "action": args.action,

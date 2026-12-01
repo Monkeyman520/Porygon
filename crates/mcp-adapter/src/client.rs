@@ -20,6 +20,12 @@ pub enum AgentClientError {
     Disconnected,
     #[error("Session bootstrap failed: {0}")]
     SessionBootstrap(String),
+    #[error("Operation '{operation_id}' timed out after {timeout_ms}ms in state '{last_state}'")]
+    Timeout {
+        operation_id: String,
+        timeout_ms: u64,
+        last_state: String,
+    },
 }
 
 /// Agent IPC client. Sessions are daemon-issued via session_open and bound to the OS peer.
@@ -29,6 +35,7 @@ pub struct AgentClient {
     session_token: std::sync::Mutex<Option<SessionToken>>,
     project_id: ProjectId,
     workspace_id: Option<WorkspaceId>,
+    poll_timeout: std::time::Duration,
 }
 
 impl AgentClient {
@@ -44,7 +51,13 @@ impl AgentClient {
             session_token: std::sync::Mutex::new(None),
             project_id,
             workspace_id,
+            poll_timeout: std::time::Duration::from_secs(30),
         }
+    }
+
+    pub fn with_poll_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.poll_timeout = timeout;
+        self
     }
 
     pub fn endpoint_path(&self) -> &str {
@@ -189,7 +202,115 @@ impl AgentClient {
         payload: serde_json::Value,
     ) -> Result<AgentRpcResponse, AgentClientError> {
         let mut conn = self.connect()?;
-        self.call_stream(&mut conn, method, batch_id, client_request_id, payload)
+        match self.call_stream(
+            &mut conn,
+            method,
+            batch_id,
+            client_request_id.clone(),
+            payload.clone(),
+        ) {
+            Err(AgentClientError::Daemon { ref code, .. }) if code == "AUTH_FAILED" => {
+                // Cached session expired or daemon restarted; clear and re-bootstrap once.
+                if let Ok(mut guard) = self.session_token.lock() {
+                    *guard = None;
+                }
+                let mut retry_conn = self.connect()?;
+                self.call_stream(
+                    &mut retry_conn,
+                    method,
+                    batch_id,
+                    client_request_id,
+                    payload,
+                )
+            }
+            other => other,
+        }
+    }
+
+    /// Admits an operation over non-blocking Agent IPC and, when the daemon enqueues it
+    /// (`Queued`/`Claimed`/`Running`/`Verifying`), polls `get_operation_status` until a
+    /// terminal state or `poll_timeout` (ADR 0002).
+    pub fn call_and_wait(
+        &self,
+        method: &str,
+        batch_id: Option<BatchId>,
+        client_request_id: ClientRequestId,
+        payload: serde_json::Value,
+    ) -> Result<AgentRpcResponse, AgentClientError> {
+        let resp = self.call(method, batch_id, client_request_id.clone(), payload)?;
+        let Some(op_id) = resp.operation_id else {
+            return Ok(resp);
+        };
+
+        let should_poll = matches!(
+            resp.state,
+            Some(
+                domain::OperationState::Queued
+                    | domain::OperationState::Claimed
+                    | domain::OperationState::Running
+                    | domain::OperationState::Verifying
+            )
+        );
+        if !should_poll {
+            return Ok(resp);
+        }
+
+        let deadline = std::time::Instant::now() + self.poll_timeout;
+        let mut delay_ms = 15u64;
+        let mut last_state = resp
+            .state
+            .map(|s| s.as_db_str().to_string())
+            .unwrap_or_else(|| "UNKNOWN".to_string());
+
+        loop {
+            if std::time::Instant::now() >= deadline {
+                return Err(AgentClientError::Timeout {
+                    operation_id: op_id.to_string(),
+                    timeout_ms: self.poll_timeout.as_millis() as u64,
+                    last_state,
+                });
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            delay_ms = (delay_ms + 10).min(100);
+
+            let status_resp = self.call(
+                "get_operation_status",
+                batch_id,
+                client_request_id.clone(),
+                serde_json::json!({ "operation_id": op_id.to_string() }),
+            )?;
+
+            match status_resp.state {
+                Some(domain::OperationState::Succeeded) => return Ok(status_resp),
+                Some(domain::OperationState::Failed) => {
+                    let msg = status_resp
+                        .error
+                        .map(|e| e.message)
+                        .unwrap_or_else(|| "Operation execution failed".to_string());
+                    return Err(AgentClientError::Daemon {
+                        code: "EXECUTION_FAILED".to_string(),
+                        message: msg,
+                    });
+                }
+                Some(domain::OperationState::Cancelled) => {
+                    return Err(AgentClientError::Daemon {
+                        code: "OPERATION_CANCELLED".to_string(),
+                        message: format!("Operation '{op_id}' was cancelled"),
+                    });
+                }
+                Some(domain::OperationState::RecoveryRequired) => {
+                    return Err(AgentClientError::Daemon {
+                        code: "RECOVERY_REQUIRED".to_string(),
+                        message: format!("Operation '{op_id}' requires recovery"),
+                    });
+                }
+                Some(other) => {
+                    last_state = other.as_db_str().to_string();
+                }
+                None => {}
+            }
+        }
     }
 }
 

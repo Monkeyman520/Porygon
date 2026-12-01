@@ -94,6 +94,15 @@ impl McpStdioServer {
                         ClientRequestId::new(format!("mcp-call-{}", uuid::Uuid::now_v7()))
                     });
 
+                let batch_action = if tool_name == "batch" {
+                    arguments
+                        .get("action")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                } else {
+                    None
+                };
+
                 let call_res = match tool_name {
                     "read_file" => read_file::handle_read_file(
                         &self.client,
@@ -130,6 +139,21 @@ impl McpStdioServer {
 
                 match call_res {
                     Ok(val) => {
+                        if let Some(ref action) = batch_action {
+                            if action == "create" {
+                                if let Some(bid_str) = val
+                                    .get("result")
+                                    .and_then(|r| r.get("batch_id"))
+                                    .and_then(|v| v.as_str())
+                                {
+                                    if let Ok(u) = uuid::Uuid::parse_str(bid_str) {
+                                        self.current_batch_id = Some(BatchId::from_uuid(u));
+                                    }
+                                }
+                            } else if action == "abort" {
+                                self.current_batch_id = None;
+                            }
+                        }
                         let result = serde_json::json!({
                             "content": [
                                 {

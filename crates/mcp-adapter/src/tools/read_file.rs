@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReadFileArgs {
     pub path: String,
+    pub batch_id: Option<String>,
     pub byte_range: Option<(u64, u64)>,
     pub line_range: Option<(usize, usize)>,
 }
@@ -21,9 +22,19 @@ pub fn handle_read_file(
             message: e.to_string(),
         })?;
 
-    let resp = client.call(
+    let target_batch = match args.batch_id {
+        Some(ref b) => Some(BatchId::from_uuid(uuid::Uuid::parse_str(b).map_err(
+            |e| AgentClientError::Daemon {
+                code: "INVALID_ARGUMENTS".to_string(),
+                message: format!("Invalid batch_id: {e}"),
+            },
+        )?)),
+        None => batch_id,
+    };
+
+    let resp = client.call_and_wait(
         "read_file",
-        batch_id,
+        target_batch,
         client_request_id,
         serde_json::json!({
             "path": args.path,
