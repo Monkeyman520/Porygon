@@ -1,5 +1,6 @@
 use domain::{ClaimGeneration, OperationId, OperationState};
 use state_store::{StateStoreError, StateStoreWriter};
+use std::sync::Arc;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -14,12 +15,22 @@ pub enum SchedulerError {
 
 /// Coordinates submission deduplication and worker generation fencing.
 pub struct Scheduler {
-    store: StateStoreWriter,
+    store: Arc<StateStoreWriter>,
 }
 
 impl Scheduler {
     pub fn new(store: StateStoreWriter) -> Self {
+        Self {
+            store: Arc::new(store),
+        }
+    }
+
+    pub fn from_arc(store: Arc<StateStoreWriter>) -> Self {
         Self { store }
+    }
+
+    pub fn state_store(&self) -> &Arc<StateStoreWriter> {
+        &self.store
     }
     /// Submits an operation using an AdmissionRequest. Returns the existing operation if deduplicated, or creates a new one.
     pub fn submit_operation(

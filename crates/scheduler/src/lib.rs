@@ -2,6 +2,8 @@
 
 pub mod deduplication;
 pub mod retry;
+pub mod worker;
 
 pub use deduplication::*;
 pub use retry::*;
+pub use worker::*;

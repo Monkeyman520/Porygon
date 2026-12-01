@@ -1,5 +1,5 @@
 use domain::{BatchId, BlobDigest, FileMetadata, ProjectId, WorkspaceId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -135,12 +135,15 @@ pub struct BatchVfs {
     workspace_id: WorkspaceId,
     batch_id: BatchId,
     base_commit_hash: Option<String>,
+    workspace_root: Option<PathBuf>,
     pub(crate) files: HashMap<PathBuf, FileVfsEntry>,
+    pub(crate) deleted_paths: HashSet<PathBuf>,
     pub(crate) current_head_sequence: u64,
 }
 
 impl BatchVfs {
-    /// Loads the virtual filesystem view from the typed StateStoreReader.
+    /// Loads the virtual filesystem view from the typed StateStoreReader,
+    /// populating `workspace_root` for Lazy Git Baseline Fallback (ADR 0002).
     pub fn load_from_reader(
         reader: &state_store::StateStoreReader,
         batch_id: BatchId,
@@ -148,12 +151,18 @@ impl BatchVfs {
         let snapshot = reader
             .get_batch_vfs_snapshot(batch_id)?
             .ok_or_else(|| VfsError::InvalidPath(format!("Batch not found: {batch_id}")))?;
-        Self::from_snapshot(snapshot)
+        let ws_root = reader
+            .get_workspace(snapshot.workspace_id)?
+            .map(|w| PathBuf::from(w.canonical_root));
+        let mut vfs = Self::from_snapshot(snapshot)?;
+        vfs.workspace_root = ws_root;
+        Ok(vfs)
     }
 
     /// Pure in-memory constructor building BatchVfs from a typed snapshot.
     pub fn from_snapshot(snapshot: state_store::BatchVfsSnapshot) -> Result<Self, VfsError> {
         let mut files: HashMap<PathBuf, FileVfsEntry> = HashMap::new();
+        let mut deleted_paths: HashSet<PathBuf> = HashSet::new();
 
         // 1. Overlay baseline entries
         for entry in snapshot.baseline_entries {
@@ -191,6 +200,7 @@ impl BatchVfs {
 
             match row.change_type.as_str() {
                 "Create" | "Replace" | "ApplyPatch" => {
+                    deleted_paths.retain(|p| !path_equals_case_aware(p, &target_path));
                     let digest = BlobDigest::new(row.after_blob.unwrap_or_default());
                     let size = meta.as_ref().map(|m| m.size_bytes).unwrap_or(0);
                     files.insert(
@@ -210,9 +220,13 @@ impl BatchVfs {
                 }
                 "Delete" => {
                     files.retain(|k, _| k != &orig_path && k != &target_path);
+                    deleted_paths.insert(orig_path);
+                    deleted_paths.insert(target_path);
                 }
                 "Rename" => {
                     files.retain(|k, _| k != &orig_path);
+                    deleted_paths.insert(orig_path);
+                    deleted_paths.retain(|p| !path_equals_case_aware(p, &target_path));
                     let digest = BlobDigest::new(row.after_blob.unwrap_or_default());
                     let size = meta.as_ref().map(|m| m.size_bytes).unwrap_or(0);
                     files.insert(
@@ -252,9 +266,55 @@ impl BatchVfs {
             workspace_id: snapshot.workspace_id,
             batch_id: snapshot.batch_id,
             base_commit_hash: snapshot.base_commit_hash,
+            workspace_root: None,
             files,
+            deleted_paths,
             current_head_sequence: snapshot.head_revision.max(current_seq),
         })
+    }
+
+    pub fn with_workspace_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.workspace_root = Some(root.into());
+        self
+    }
+
+    pub fn workspace_root(&self) -> Option<&Path> {
+        self.workspace_root.as_deref()
+    }
+
+    pub fn is_deleted(&self, path: &Path) -> bool {
+        self.deleted_paths
+            .iter()
+            .any(|p| path_equals_case_aware(p, path))
+    }
+
+    /// Lazy Git Baseline Fallback (ADR 0002): reads an unmodified committed file strictly
+    /// from the batch's immutable `base_commit_hash` via `ConstrainedGitRunner` without
+    /// touching live mutable working-tree files.
+    pub fn read_lazy_git_baseline(
+        &self,
+        normalized_path: &Path,
+    ) -> Result<Option<(Vec<u8>, crate::file_tools::VersionToken, u32)>, VfsError> {
+        if self.is_deleted(normalized_path) {
+            return Ok(None);
+        }
+        let (Some(commit), Some(ws_root)) = (&self.base_commit_hash, &self.workspace_root) else {
+            return Ok(None);
+        };
+        let git_path = normalized_path.to_string_lossy().replace('\\', "/");
+        let spec = format!("{commit}:{git_path}");
+        let runner = git_engine::ConstrainedGitRunner::default();
+        match runner.run_git(ws_root, &["cat-file", "-p", &spec]) {
+            Ok(stdout) => {
+                use sha2::{Digest, Sha256};
+                let mut h = Sha256::new();
+                h.update(&stdout);
+                let sha = hex::encode(h.finalize());
+                let token = crate::file_tools::VersionToken(format!("git:{sha}"));
+                Ok(Some((stdout, token, 0o644)))
+            }
+            Err(_) => Ok(None),
+        }
     }
 
     pub fn project_id(&self) -> ProjectId {

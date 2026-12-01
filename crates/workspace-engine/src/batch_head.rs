@@ -38,55 +38,89 @@ impl BatchHeadCommitter {
         self
     }
 
-    /// Reads a file from the virtual filesystem overlay, returning its version token and payload.
+    /// Reads a file from the virtual filesystem overlay, falling back lazily to the batch's
+    /// immutable `base_commit_hash` via `ConstrainedGitRunner` for clean tracked files (ADR 0002).
     pub fn read_file(
         &self,
         vfs: &BatchVfs,
         request: ReadFileRequest,
     ) -> Result<ReadFileResponse, VfsError> {
         let normalized = normalize_relative_path(&request.path)?;
-        let entry = vfs
-            .get_file(&normalized)
-            .ok_or_else(|| VfsError::FileNotFound(normalized.clone()))?;
+        if let Some(entry) = vfs.get_file(&normalized) {
+            let plaintext = self.blob_store.get_blob(
+                vfs.project_id(),
+                &self.encryption_key,
+                &entry.blob_digest,
+            )?;
 
-        // Decrypt file content from blob store
-        let plaintext =
-            self.blob_store
-                .get_blob(vfs.project_id(), &self.encryption_key, &entry.blob_digest)?;
+            let is_binary = is_binary_content(&plaintext);
+            let (content, total_lines, truncated) = slice_content(
+                &plaintext,
+                request.byte_range,
+                request.line_range,
+                request.max_bytes,
+            );
 
-        let is_binary = is_binary_content(&plaintext);
-        let (content, total_lines, truncated) = slice_content(
-            &plaintext,
-            request.byte_range,
-            request.line_range,
-            request.max_bytes,
-        );
+            return Ok(ReadFileResponse {
+                path: entry.relative_path.clone(),
+                version_token: VersionToken::from_digest(&entry.blob_digest),
+                content,
+                is_binary,
+                is_symlink: entry.is_symlink,
+                symlink_target: entry.symlink_target.clone(),
+                mode: entry.mode,
+                size_bytes: entry.size_bytes,
+                total_lines,
+                truncated,
+            });
+        }
 
-        Ok(ReadFileResponse {
-            path: entry.relative_path.clone(),
-            version_token: VersionToken::from_digest(&entry.blob_digest),
-            content,
-            is_binary,
-            is_symlink: entry.is_symlink,
-            symlink_target: entry.symlink_target.clone(),
-            mode: entry.mode,
-            size_bytes: entry.size_bytes,
-            total_lines,
-            truncated,
-        })
+        if let Some((plaintext, version_token, mode)) = vfs.read_lazy_git_baseline(&normalized)? {
+            let is_binary = is_binary_content(&plaintext);
+            let size_bytes = plaintext.len() as u64;
+            let (content, total_lines, truncated) = slice_content(
+                &plaintext,
+                request.byte_range,
+                request.line_range,
+                request.max_bytes,
+            );
+            return Ok(ReadFileResponse {
+                path: normalized,
+                version_token,
+                content,
+                is_binary,
+                is_symlink: false,
+                symlink_target: None,
+                mode,
+                size_bytes,
+                total_lines,
+                truncated,
+            });
+        }
+
+        Err(VfsError::FileNotFound(normalized))
     }
 
-    /// Executes an atomic multi-file mutation against the batch head:
-    /// 1. Validates optimistic concurrency tokens against current batch VFS.
-    /// 2. Resolves before-bytes and after-bytes for all items.
-    /// 3. Prepares encrypted envelopes and blobs.
-    /// 4. Commits all blobs and ChangeBlobs atomically via CrossStoreCoordinator.
+    /// Executes an atomic multi-file mutation against the batch head (unfenced convenience wrapper).
     pub fn commit_batch_writes(
         &self,
         vfs: &mut BatchVfs,
         operation_id: OperationId,
         attempt_id: Option<domain::AttemptId>,
         items: &[WriteFileItem],
+    ) -> Result<Vec<ChangeBlobId>, VfsError> {
+        self.commit_batch_writes_fenced(vfs, operation_id, attempt_id, items, None)
+    }
+
+    /// Executes an atomic multi-file mutation against the batch head with optional
+    /// `claim_generation` worker fencing and Lazy Git Baseline Fallback for clean tracked files.
+    pub fn commit_batch_writes_fenced(
+        &self,
+        vfs: &mut BatchVfs,
+        operation_id: OperationId,
+        attempt_id: Option<domain::AttemptId>,
+        items: &[WriteFileItem],
+        expected_generation: Option<u64>,
     ) -> Result<Vec<ChangeBlobId>, VfsError> {
         if items.is_empty() {
             return Ok(Vec::new());
@@ -96,16 +130,30 @@ impl BatchHeadCommitter {
         let parent_rev = vfs.current_head_sequence();
         let mut next_seq = parent_rev;
         let mut sim_files = vfs.files.clone();
+        let mut sim_deleted = vfs.deleted_paths.clone();
 
         for item in items {
             next_seq += 1;
             let norm_path = normalize_relative_path(&item.path)?;
 
-            // 1. Check optimistic concurrency on the source path
+            // 1. Check optimistic concurrency on the source path (overlay -> lazy Git baseline -> nonexistent)
             let existing_entry = sim_files.get(&norm_path).cloned();
-            let current_token = match &existing_entry {
-                Some(e) => VersionToken::from_digest(&e.blob_digest),
-                None => VersionToken::nonexistent(),
+            let lazy_baseline = if existing_entry.is_none()
+                && !sim_deleted
+                    .iter()
+                    .any(|p| path_equals_case_aware(p, &norm_path))
+            {
+                vfs.read_lazy_git_baseline(&norm_path)?
+            } else {
+                None
+            };
+
+            let current_token = if let Some(ref e) = existing_entry {
+                VersionToken::from_digest(&e.blob_digest)
+            } else if let Some((_, ref tok, _)) = lazy_baseline {
+                tok.clone()
+            } else {
+                VersionToken::nonexistent()
             };
 
             if item.expected_before_token != current_token {
@@ -116,26 +164,52 @@ impl BatchHeadCommitter {
                 });
             }
 
-            // 2. Fetch before content if existing
-            let before_bytes: Option<Vec<u8>> = match &existing_entry {
-                Some(e) => {
+            // 2. Fetch before content if existing (either from blob store or lazy Git baseline)
+            let (before_bytes, before_digest, before_metadata, effective_existing) =
+                if let Some(ref e) = existing_entry {
                     let pt = self.blob_store.get_blob(
                         vfs.project_id(),
                         &self.encryption_key,
                         &e.blob_digest,
                     )?;
-                    Some(pt)
-                }
-                None => None,
-            };
-
-            let before_digest = existing_entry.as_ref().map(|e| e.blob_digest.clone());
-            let before_metadata = existing_entry.as_ref().map(|e| FileMetadata {
-                mode: e.mode,
-                is_symlink: e.is_symlink,
-                symlink_target: e.symlink_target.clone(),
-                size_bytes: e.size_bytes,
-            });
+                    let meta = FileMetadata {
+                        mode: e.mode,
+                        is_symlink: e.is_symlink,
+                        symlink_target: e.symlink_target.clone(),
+                        size_bytes: e.size_bytes,
+                    };
+                    (
+                        Some(pt),
+                        Some(e.blob_digest.clone()),
+                        Some(meta),
+                        Some(e.clone()),
+                    )
+                } else if let Some((git_bytes, _, git_mode)) = lazy_baseline {
+                    let size = git_bytes.len() as u64;
+                    let meta = FileMetadata {
+                        mode: git_mode,
+                        is_symlink: false,
+                        symlink_target: None,
+                        size_bytes: size,
+                    };
+                    let synthetic_entry = FileVfsEntry {
+                        relative_path: norm_path.clone(),
+                        blob_digest: domain::BlobDigest::new(""),
+                        size_bytes: size,
+                        mode: git_mode,
+                        is_symlink: false,
+                        symlink_target: None,
+                        is_untracked: false,
+                        requires_approval: false,
+                        last_change_sequence: 0,
+                    };
+                    // Leave before_digest = None; CrossStoreCoordinator encrypts before_bytes
+                    // and binds the real blob digest into ChangeBlob.before_blob atomically.
+                    (Some(git_bytes), None, Some(meta), Some(synthetic_entry))
+                } else {
+                    (None, None, None, None)
+                };
+            let existing_entry = effective_existing;
 
             // 3. Process action and derive after-bytes / patch-bytes
             match &item.action {
@@ -197,6 +271,7 @@ impl BatchHeadCommitter {
                         patch_bytes: None,
                     });
 
+                    sim_deleted.retain(|p| !path_equals_case_aware(p, &norm_path));
                     sim_files.insert(
                         norm_path.clone(),
                         FileVfsEntry {
@@ -458,6 +533,7 @@ impl BatchHeadCommitter {
                     });
 
                     sim_files.retain(|k, _| k != &norm_path);
+                    sim_deleted.insert(norm_path);
                 }
 
                 WriteAction::Rename {
@@ -656,18 +732,20 @@ impl BatchHeadCommitter {
             }
         }
 
-        // 4. Atomically commit all prepared mutations through CrossStoreCoordinator
+        // 4. Atomically commit all prepared mutations through CrossStoreCoordinator (with optional fencing)
         let coordinator =
             CrossStoreCoordinator::new(self.blob_store.clone(), self.state_store.clone());
 
-        let committed = coordinator.commit_prepared_mutations(
+        let committed = coordinator.commit_prepared_mutations_fenced(
             vfs.batch_id(),
             operation_id,
             Some(parent_rev),
             &prepared_mutations,
+            expected_generation,
         )?;
         // Advance in-memory VFS view to reflect committed batch-head state
         vfs.files = sim_files;
+        vfs.deleted_paths = sim_deleted;
         vfs.current_head_sequence = next_seq;
 
         Ok(committed)
