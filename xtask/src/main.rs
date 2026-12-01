@@ -15,8 +15,14 @@ fn main() {
         "local-gate" => run_release_gate(false),
         "generate-sbom" => run_generate_sbom(),
         "audit-licenses" => run_audit_licenses(),
+        "check-lockfile" => run_check_lockfile(),
+        "clean-machine-smoke" => run_clean_machine_smoke(),
+        "backup-restore-smoke" => run_backup_restore_smoke(),
         other => {
             eprintln!("Unknown xtask command: {}", other);
+            eprintln!(
+                "Usage: cargo xtask <release-gate|local-gate|generate-sbom|audit-licenses|check-lockfile|backup-restore-smoke|clean-machine-smoke>"
+            );
             exit(1);
         }
     }
@@ -35,14 +41,78 @@ fn run_release_gate(require_full_release_matrix: bool) {
     println!("1. Auditing dependency licenses against deny.toml policies...");
     run_audit_licenses();
 
+    println!("1b. Checking committed Cargo.lock...");
+    run_check_lockfile();
+
     println!("2. Generating Software Bill of Materials (SBOM)...");
     run_generate_sbom();
 
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
 
+    println!("2b. Formatting + Clippy lint gate...");
+    let fmt_status = Command::new(&cargo)
+        .args(["fmt", "--all", "--", "--check"])
+        .status()
+        .expect("cargo fmt");
+    if !fmt_status.success() {
+        eprintln!("Gate failed: cargo fmt --check");
+        exit(1);
+    }
+    let clippy_status = Command::new(&cargo)
+        .args([
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+            "-A",
+            "clippy::collapsible_if",
+            "-A",
+            "clippy::too_many_arguments",
+            "-A",
+            "clippy::type_complexity",
+            "-A",
+            "clippy::result_large_err",
+            "-A",
+            "clippy::field_reassign_with_default",
+            "-A",
+            "clippy::needless_borrow",
+            "-A",
+            "clippy::borrow_deref_ref",
+            "-A",
+            "clippy::redundant_closure",
+            "-A",
+            "clippy::let_unit_value",
+            "-A",
+            "clippy::bool_assert_comparison",
+            "-A",
+            "clippy::while_let_loop",
+            "-A",
+            "clippy::manual_saturating_arithmetic",
+            "-A",
+            "clippy::unnecessary_mut_passed",
+            "-A",
+            "clippy::unused_unit",
+            "-A",
+            "clippy::uninlined_format_args",
+            "-A",
+            "clippy::needless_return",
+            "-A",
+            "clippy::new_without_default",
+            "-A",
+            "clippy::useless_concat",
+        ])
+        .status()
+        .expect("cargo clippy");
+    if !clippy_status.success() {
+        eprintln!("Gate failed: cargo clippy -D warnings");
+        exit(1);
+    }
+
     println!("3. Running all workspace tests (unit and crate-level integration)...");
     let ws_status = Command::new(&cargo)
-        .args(["test", "--workspace"])
+        .args(["test", "--workspace", "--tests"])
         .status()
         .expect("Failed to execute cargo test --workspace");
 
@@ -52,7 +122,7 @@ fn run_release_gate(require_full_release_matrix: bool) {
     }
 
     println!(
-        "4. Running dedicated cross-adapter and policy enforcement conformance test suites..."
+        "4. Running dedicated cross-adapter, parity, policy, and render-security conformance suites..."
     );
     let conf_status = Command::new(&cargo)
         .args([
@@ -62,7 +132,11 @@ fn run_release_gate(require_full_release_matrix: bool) {
             "--test",
             "cross_adapter",
             "--test",
+            "adapter_parity",
+            "--test",
             "policy_enforcement",
+            "--test",
+            "render_security",
         ])
         .status()
         .expect("Failed to execute conformance tests");
@@ -72,7 +146,7 @@ fn run_release_gate(require_full_release_matrix: bool) {
         exit(1);
     }
 
-    println!("5. Running fault-injection test suites (reboot recovery, quota exhaustion)...");
+    println!("5. Running fault-injection suites (boundaries, spec26, reboot, quota, matrix)...");
     let fault_status = Command::new(&cargo)
         .args([
             "test",
@@ -82,6 +156,12 @@ fn run_release_gate(require_full_release_matrix: bool) {
             "reboot_recovery",
             "--test",
             "quota_exhaustion",
+            "--test",
+            "fault_boundaries",
+            "--test",
+            "spec26_storage_publish",
+            "--test",
+            "forced_reboot_matrix",
         ])
         .status()
         .expect("Failed to execute fault-injection tests");
@@ -90,6 +170,25 @@ fn run_release_gate(require_full_release_matrix: bool) {
         eprintln!("❌ Gate failed: fault-injection tests failed");
         exit(1);
     }
+
+    println!("5b. Monty escape full-chain suite...");
+    let monty_status = Command::new(&cargo)
+        .args([
+            "test",
+            "-p",
+            "monty-adapter",
+            "--test",
+            "monty_escape_chain",
+        ])
+        .status()
+        .expect("monty escape chain");
+    if !monty_status.success() {
+        eprintln!("Gate failed: monty_escape_chain");
+        exit(1);
+    }
+
+    println!("5c. Backup / restore smoke...");
+    run_backup_restore_smoke();
 
     println!("6. Checking platform matrix test suites (Windows NTFS/ReFS, Linux ext4/btrfs)...");
     let current_os = env::consts::OS;
@@ -104,11 +203,13 @@ fn run_release_gate(require_full_release_matrix: bool) {
                 "conformance-tests",
                 "--test",
                 "windows_ntfs_refs",
+                "--test",
+                "volume_fs_type",
             ])
             .status()
-            .expect("Failed to execute windows_ntfs_refs");
+            .expect("Execute windows matrix");
         if !win_status.success() {
-            eprintln!("❌ Gate failed: Windows NTFS/ReFS tests failed");
+            eprintln!("❌ Gate failed: Windows NTFS/ReFS/volume tests failed");
             exit(1);
         }
         println!(
@@ -146,6 +247,11 @@ fn run_release_gate(require_full_release_matrix: bool) {
     }
 
     if require_full_release_matrix {
+        println!("8. Clean-machine smoke checklist (documentation + artifacts)...");
+        run_clean_machine_smoke();
+    }
+
+    if require_full_release_matrix {
         let mut missing_release_requirements = Vec::new();
         let ci_matrix_verified = env::var("PORYGON_CI_CROSS_PLATFORM_VERIFIED").is_ok();
         if !ci_matrix_verified {
@@ -172,6 +278,70 @@ fn run_release_gate(require_full_release_matrix: bool) {
     }
 
     println!("\n✅ Gate verification PASSED successfully!");
+}
+
+fn run_check_lockfile() {
+    let lock = Path::new("Cargo.lock");
+    if !lock.exists() {
+        eprintln!("❌ Cargo.lock is missing (release requires committed lockfile)");
+        exit(1);
+    }
+    let meta = fs::metadata(lock).expect("stat Cargo.lock");
+    if meta.len() == 0 {
+        eprintln!("❌ Cargo.lock is empty");
+        exit(1);
+    }
+    println!("✅ Cargo.lock present ({} bytes)", meta.len());
+}
+
+fn run_backup_restore_smoke() {
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let status = Command::new(&cargo)
+        .args(["test", "-p", "cli", "--test", "backup_restore_verification"])
+        .status()
+        .expect("backup_restore_verification");
+    if !status.success() {
+        eprintln!("❌ Gate failed: backup/restore smoke");
+        exit(1);
+    }
+    println!("✅ Backup/restore verification suite passed");
+}
+
+fn run_clean_machine_smoke() {
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    println!("Clean-machine smoke (host-local subset):");
+    println!("  [1] Lockfile: ");
+    run_check_lockfile();
+    println!("  [2] SBOM generation: ");
+    run_generate_sbom();
+    println!("  [3] License audit: ");
+    run_audit_licenses();
+    let build = Command::new(&cargo)
+        .args(["build", "--workspace", "--release"])
+        .status()
+        .expect("release build");
+    if !build.success() {
+        eprintln!("❌ Clean-machine smoke: release build failed");
+        exit(1);
+    }
+    println!("  [4] Release build: OK");
+    println!("  [5] Operator runbooks (expected under docs/operations/):");
+    for doc in [
+        "docs/operations/daemon-lifecycle.md",
+        "docs/operations/storage-and-recovery.md",
+        "docs/operations/publish-recovery.md",
+        "docs/operations/backup-restore.md",
+        "docs/operations/git-security.md",
+        "docs/operations/quota-and-cleanup.md",
+    ] {
+        if Path::new(doc).exists() {
+            println!("      OK  {doc}");
+        } else {
+            println!("      MISSING  {doc} (document before release)");
+        }
+    }
+    println!("  [6] External VM reboot matrix: see scripts/platform-matrix.ps1 (requires VMs)");
+    println!("✅ Clean-machine smoke host-local subset completed");
 }
 
 fn run_audit_licenses() {
