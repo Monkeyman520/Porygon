@@ -24,6 +24,10 @@ Shared vocabulary and concept definitions for the **Unified Durable Tool Runtime
 - **Content Store:** Physical storage managing encrypted blobs, ChangeBlobs, recovery reserves, and transactional quota reservations.
 - **Git Inspector:** A constrained, read-only Git plumbing execution wrapper with all hook, filter, and external diff vectors scrubbed.
 - **Batch VFS:** An isolated virtual filesystem presenting the committed baseline plus active batch changes away from the real workspace.
+- **Daemon Runtime:** The local host runtime (`porygon-daemon` binary and `porygon daemon run` subcommand sharing one library entrypoint) that enforces startup reconciliation and audit-anchor verification, serves role-separated Agent and Trusted Control IPC endpoints, and runs the fenced background worker execution loop.
+- **Lazy Git Baseline Fallback:** On-demand, read-only retrieval of clean tracked files from a Batch's immutable `base_commit_hash` via the Git Inspector whenever a path is absent from dirty `baseline_entries` and `change_blobs`.
+- **Async Admission & Polling Contract:** Execution boundary in which Agent IPC durably persists an operation as `Queued` before returning `operation_id`, and adapters such as `mcp-adapter` poll `get_operation_status` to terminal state without coupling operation lifetime to client connection lifetime.
+- **Separated Approval & Publish Boundary:** Two-stage Trusted Control workflow separating durable human consent (`approve_batch`, bound to a sealed manifest and canonical review artifact) from recoverable workspace application (`publish_batch` via `PublishEngine`).
 
 ## Delivery Phases & Milestones
 
