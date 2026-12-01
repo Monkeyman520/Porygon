@@ -5,6 +5,10 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "porygon-daemon"
+path = "src/main.rs"
+
 [dependencies]
 domain = { path = "../domain" }
 protocol = { path = "../protocol" }
@@ -19,6 +23,10 @@ publisher = { path = "../publisher" }
 monty-adapter = { path = "../monty-adapter" }
 platform-fs = { path = "../platform-fs" }
 project-registry = { path = "../project-registry" }
+scheduler = { path = "../scheduler" }
+git-engine = { path = "../git-engine" }
+config = { path = "../config" }
+clap = { version = "4.5", features = ["derive"] }
 rusqlite.workspace = true
 thiserror.workspace = true
 serde.workspace = true

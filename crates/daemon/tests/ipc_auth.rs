@@ -19,6 +19,32 @@ fn verified_peer(fingerprint: &str) -> PeerIdentity {
 }
 
 #[test]
+fn test_agent_role_rejected_for_p0_control_methods() {
+    for method in [
+        "publish_batch",
+        "reveal_secret",
+        "backup_create",
+        "backup_verify",
+        "run_gc",
+        "get_review_artifact",
+        "list_batches",
+        "storage_status",
+    ] {
+        assert!(
+            matches!(
+                verify_method_permission(EndpointRole::Agent, method),
+                Err(AuthError::UnauthorizedMethod { .. })
+            ),
+            "Agent role must be rejected for control method '{method}'"
+        );
+        assert!(
+            verify_method_permission(EndpointRole::Control, method).is_ok(),
+            "Control role must be permitted for '{method}'"
+        );
+    }
+}
+
+#[test]
 fn test_client_forged_control_token_rejected_ae9() {
     let issuer = SessionIssuer::new(b"daemon-secret-32-bytes-padded!!!!".to_vec());
     let peer = verified_peer("sid-operator");

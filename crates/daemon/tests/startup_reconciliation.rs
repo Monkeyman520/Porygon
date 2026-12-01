@@ -102,3 +102,75 @@ fn test_startup_reconciliation_reclaims_stale_leases_and_cleans_temporaries() {
     assert_eq!(returned_id, op_id);
     assert_eq!(returned_state, domain::OperationState::RecoveryRequired);
 }
+
+#[test]
+fn test_startup_reconciliation_resolves_real_workspace_root_distinct_from_blob_root() {
+    let tmp = TempDir::new().unwrap();
+    let db_path = tmp.path().join("state.db");
+    let blob_dir = tmp.path().join("separate_blobs");
+    let ws_root = tmp.path().join("real_workspace");
+    fs::create_dir_all(&blob_dir).unwrap();
+    fs::create_dir_all(&ws_root).unwrap();
+
+    let state_writer = Arc::new(StateStoreWriter::new(&db_path, vec![0x77; 32]).unwrap());
+    let proj_id = ProjectId::new_v7();
+    let ws_id = domain::WorkspaceId::new_v7();
+    let batch_id = domain::BatchId::new_v7();
+    state_writer.register_project(proj_id, "ws-rec").unwrap();
+    state_writer
+        .register_workspace(
+            ws_id,
+            proj_id,
+            ws_root.to_string_lossy().to_string(),
+            "vol-1",
+            "STRONG_WRITABLE",
+        )
+        .unwrap();
+    state_writer
+        .create_batch(batch_id, ws_id, proj_id, None)
+        .unwrap();
+
+    // Simulate a pre-COMMIT_DECIDED crash where live file was replaced in ws_root (NOT blob_dir)
+    let live_file = ws_root.join("target.txt");
+    let backup_file = ws_root.join(".target.txt.bak");
+    fs::write(&backup_file, b"original preimage\n").unwrap();
+    fs::write(&live_file, b"partially replaced\n").unwrap();
+
+    let sha256 = |b: &[u8]| {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b);
+        hex::encode(h.finalize())
+    };
+    state_writer
+        .record_publish_barrier(batch_id, "START_PUBLISH")
+        .unwrap();
+    let jid = state_writer
+        .record_publish_file_prepared(
+            batch_id,
+            "target.txt",
+            "Replace",
+            None,
+            None,
+            Some(backup_file.to_string_lossy().to_string()),
+            None,
+            state_store::TargetIdentityEvidenceRow {
+                target_volume_id: None,
+                target_file_id: None,
+                observed_before_hash: Some(sha256(b"original preimage\n")),
+                intended_after_hash: Some(sha256(b"partially replaced\n")),
+                target_existed: Some(true),
+            },
+        )
+        .unwrap();
+    state_writer
+        .update_publish_file_step(&jid, "REPLACED")
+        .unwrap();
+
+    let coordinator = DaemonCoordinator::new(state_writer.clone(), &blob_dir, 4, 4);
+    let summary = coordinator.startup().unwrap();
+    assert_eq!(summary.pending_batches_inspected, 1);
+    assert_eq!(summary.publish_recovery_triggered, 1);
+    // Proves recovery ran against real ws_root (NOT blob_dir) and rolled back target.txt!
+    assert_eq!(fs::read(&live_file).unwrap(), b"original preimage\n");
+}

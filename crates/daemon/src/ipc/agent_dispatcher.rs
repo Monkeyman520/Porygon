@@ -119,19 +119,50 @@ impl AgentRpcDispatcher {
         }
 
         if req.method == "get_operation_status" {
-            let op_res = self.coordinator.query_operation_by_client_request(
-                &req.token.principal,
-                req.token.role.as_str(),
-                req.project_id,
-                &req.client_request_id,
-            );
+            let op_res =
+                if let Some(op_id_str) = req.payload.get("operation_id").and_then(|v| v.as_str()) {
+                    match uuid::Uuid::parse_str(op_id_str) {
+                        Ok(u) => self
+                            .coordinator
+                            .query_operation(domain::OperationId::from_uuid(u)),
+                        Err(e) => {
+                            return AgentRpcResponse::err(
+                                req_id,
+                                "INVALID_ARGUMENT",
+                                format!("Invalid operation_id UUID: {e}"),
+                                false,
+                            );
+                        }
+                    }
+                } else {
+                    self.coordinator.query_operation_by_client_request(
+                        &req.token.principal,
+                        req.token.role.as_str(),
+                        req.project_id,
+                        &req.client_request_id,
+                    )
+                };
             return match op_res {
                 Ok(Some(record)) => {
                     let res_val = record
                         .result_json
                         .as_deref()
                         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
-                    AgentRpcResponse::ok(req_id, record.operation_id, record.state, res_val)
+                    let err_val = record.error_json.as_ref().map(|e| {
+                        crate::ipc::agent_protocol::AgentRpcError {
+                            code: "EXECUTION_FAILED".to_string(),
+                            message: e.clone(),
+                            retryable: false,
+                        }
+                    });
+                    AgentRpcResponse {
+                        id: req_id,
+                        success: true,
+                        operation_id: Some(record.operation_id),
+                        state: Some(record.state),
+                        result: res_val,
+                        error: err_val,
+                    }
                 }
                 Ok(None) => {
                     AgentRpcResponse::err(req_id, "NOT_FOUND", "Operation not found", false)
@@ -170,6 +201,11 @@ impl AgentRpcDispatcher {
             };
         }
 
+        let initial_state = if self.coordinator.worker_queue_enabled() {
+            domain::OperationState::Queued
+        } else {
+            domain::OperationState::Received
+        };
         let admission_req = AdmissionRequest::new(
             domain::OperationId::new_v7(),
             req.project_id,
@@ -177,7 +213,10 @@ impl AgentRpcDispatcher {
             &req.token.principal,
             req.token.role.as_str(),
             &req.request_digest,
-        );
+        )
+        .with_method(&req.method)
+        .with_payload_json(req.payload.to_string())
+        .with_initial_state(initial_state);
         let admission_req = if let Some(ws) = req.workspace_id {
             admission_req.with_workspace(ws)
         } else {

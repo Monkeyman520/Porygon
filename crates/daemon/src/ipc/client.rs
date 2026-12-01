@@ -287,6 +287,182 @@ impl ControlClient {
             })?;
         Ok(result)
     }
+
+    /// Sends a generic authorized Control RPC request and returns its `result` JSON payload.
+    pub fn call_control(
+        &self,
+        method: &str,
+        project_id: domain::ProjectId,
+        batch_id: Option<domain::BatchId>,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, ClientError> {
+        let mut stream = self.connect()?;
+        let token = self.connect_authorized(&mut stream)?;
+        if let Ok(mut g) = self.session_token.lock() {
+            *g = Some(token.clone());
+        }
+
+        let resp = self.send_control(
+            &mut stream,
+            &token,
+            method,
+            project_id,
+            batch_id,
+            payload,
+            None,
+        )?;
+        if !resp.success {
+            let msg = resp
+                .error
+                .map(|e| format!("[{}] {}", e.code, e.message))
+                .unwrap_or_else(|| "Unknown control error".to_string());
+            return Err(ClientError::DaemonError(msg));
+        }
+        Ok(resp.result.unwrap_or(serde_json::Value::Null))
+    }
+
+    pub fn publish_batch(
+        &self,
+        project_id: domain::ProjectId,
+        batch_id: domain::BatchId,
+    ) -> Result<serde_json::Value, ClientError> {
+        self.call_control(
+            "publish_batch",
+            project_id,
+            Some(batch_id),
+            serde_json::json!({}),
+        )
+    }
+
+    pub fn get_review_artifact(
+        &self,
+        project_id: domain::ProjectId,
+        batch_id: domain::BatchId,
+    ) -> Result<(publisher::CanonicalReviewArtifact, String), ClientError> {
+        let val = self.call_control(
+            "get_review_artifact",
+            project_id,
+            Some(batch_id),
+            serde_json::json!({}),
+        )?;
+        let artifact: publisher::CanonicalReviewArtifact =
+            serde_json::from_value(val["artifact"].clone()).map_err(|e| {
+                ClientError::Framing(format!(
+                    "Failed to deserialize CanonicalReviewArtifact: {e}"
+                ))
+            })?;
+        let digest = val["canonical_artifact_digest"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        Ok((artifact, digest))
+    }
+
+    pub fn list_batches(
+        &self,
+        project_id: Option<domain::ProjectId>,
+    ) -> Result<Vec<state_store::BatchRecord>, ClientError> {
+        let pid = project_id.unwrap_or_else(domain::ProjectId::new_v7);
+        let payload = match project_id {
+            Some(p) => serde_json::json!({ "project_id": p.to_string() }),
+            None => serde_json::json!({}),
+        };
+        let val = self.call_control("list_batches", pid, None, payload)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Framing(format!("Failed to deserialize batch list: {e}")))
+    }
+
+    pub fn storage_status(&self) -> Result<serde_json::Value, ClientError> {
+        self.call_control(
+            "storage_status",
+            domain::ProjectId::new_v7(),
+            None,
+            serde_json::json!({}),
+        )
+    }
+
+    pub fn run_gc(&self) -> Result<crate::coordinator::GcSummary, ClientError> {
+        let val = self.call_control(
+            "run_gc",
+            domain::ProjectId::new_v7(),
+            None,
+            serde_json::json!({}),
+        )?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Framing(format!("Failed to deserialize GC summary: {e}")))
+    }
+
+    pub fn backup_create(
+        &self,
+        target_dir: &std::path::Path,
+        passphrase: &str,
+    ) -> Result<crate::backup::BackupManifest, ClientError> {
+        let val = self.call_control(
+            "backup_create",
+            domain::ProjectId::new_v7(),
+            None,
+            serde_json::json!({
+                "target_dir": target_dir.to_string_lossy().to_string(),
+                "passphrase": passphrase,
+            }),
+        )?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Framing(format!("Failed to deserialize BackupManifest: {e}")))
+    }
+
+    pub fn backup_verify(
+        &self,
+        backup_dir: &std::path::Path,
+        quarantine_dir: &std::path::Path,
+        passphrase: &str,
+    ) -> Result<crate::backup::BackupManifest, ClientError> {
+        let val = self.call_control(
+            "backup_verify",
+            domain::ProjectId::new_v7(),
+            None,
+            serde_json::json!({
+                "backup_dir": backup_dir.to_string_lossy().to_string(),
+                "quarantine_dir": quarantine_dir.to_string_lossy().to_string(),
+                "passphrase": passphrase,
+            }),
+        )?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Framing(format!("Failed to deserialize BackupManifest: {e}")))
+    }
+
+    pub fn reveal_secret(
+        &self,
+        project_id: domain::ProjectId,
+        batch_id: Option<domain::BatchId>,
+        blob_digest: Option<&str>,
+        path: Option<&str>,
+        destination_sink: &str,
+        user_presence_confirmed: bool,
+    ) -> Result<(Vec<u8>, String, String), ClientError> {
+        let mut payload = serde_json::json!({
+            "user_presence_confirmed": user_presence_confirmed,
+            "destination_sink": destination_sink,
+        });
+        if let Some(d) = blob_digest {
+            payload["blob_digest"] = serde_json::Value::String(d.to_string());
+        }
+        if let Some(p) = path {
+            payload["path"] = serde_json::Value::String(p.to_string());
+        }
+        let val = self.call_control("reveal_secret", project_id, batch_id, payload)?;
+        let hex_str = val["plaintext_hex"].as_str().unwrap_or_default();
+        let bytes = hex::decode(hex_str)
+            .map_err(|e| ClientError::Framing(format!("Invalid plaintext_hex: {e}")))?;
+        let sha = val["secret_sha256"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let audit_id = val["audit_event_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        Ok((bytes, sha, audit_id))
+    }
 }
 
 /// Placeholder token used only for the session_open bootstrap frame.

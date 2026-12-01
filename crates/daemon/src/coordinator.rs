@@ -31,13 +31,12 @@ impl PublishRecoveryPort for PublisherRecoveryPort {
         &self,
         batch_id: BatchId,
         workspace_root: &Path,
-        db_path: &Path,
+        _db_path: &Path,
     ) -> Result<String, String> {
         let coordinator =
             publisher::PublishRecoveryCoordinator::new(workspace_root, self.state_writer.clone());
-        let conn = rusqlite::Connection::open(db_path).map_err(|e| e.to_string())?;
         coordinator
-            .reconcile_batch(&conn, batch_id)
+            .reconcile_batch_durable(batch_id)
             .map_err(|e| e.to_string())
     }
 }
@@ -83,12 +82,28 @@ impl From<StateStoreError> for CoordinatorError {
     }
 }
 
+/// Summary returned by user-directed safe GC (`run_gc`, Spec §19).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct GcSummary {
+    pub temp_blobs_cleaned: u64,
+    pub unreferenced_blobs_removed: u64,
+    pub reclaimed_bytes: u64,
+    pub remaining_blobs: u64,
+    pub remaining_bytes: u64,
+}
+
 /// Composition root: holds infra handles + the application use-case runtime.
 pub struct DaemonCoordinator {
     state_writer: Arc<StateStoreWriter>,
     state_reader: state_store::StateStoreReader,
     runtime: Arc<ApplicationRuntime>,
     blob_dir: PathBuf,
+    blob_store: Option<Arc<content_store::BlobStore>>,
+    key_provider: Arc<dyn domain::KeyProvider>,
+    audit_hmac_key: Vec<u8>,
+    quota_limit_bytes: u64,
+    backup_scratch_dir: PathBuf,
+    worker_queue_enabled: std::sync::atomic::AtomicBool,
 }
 
 impl DaemonCoordinator {
@@ -116,6 +131,7 @@ impl DaemonCoordinator {
     ) -> Self {
         let state_reader = state_writer.reader();
         let blob_dir = blob_dir.as_ref().to_path_buf();
+        let backup_scratch_dir = blob_dir.join("publish_scratch");
         let state_port = Arc::new(StateStorePort::new(state_writer.clone()));
         let registry_port = Arc::new(ProjectRegistryPortImpl::new(state_writer.clone()));
         let content_port = Arc::new(ContentStorePort::new(blob_dir.clone()));
@@ -136,7 +152,186 @@ impl DaemonCoordinator {
             state_reader,
             runtime,
             blob_dir,
+            blob_store: None,
+            key_provider: Arc::new(platform_fs::SeedKeyProvider::new([0x42; 32])),
+            audit_hmac_key: vec![0x42; 32],
+            quota_limit_bytes: 10 * 1024 * 1024 * 1024,
+            backup_scratch_dir,
+            worker_queue_enabled: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Configures the daemon's persisted audit HMAC key (used for backup verification/signing).
+    pub fn with_audit_hmac_key(mut self, hmac_key: Vec<u8>) -> Self {
+        self.audit_hmac_key = hmac_key;
+        self
+    }
+
+    /// Configures the daemon's storage quota limit (for `storage_status` reporting).
+    pub fn with_quota_limit_bytes(mut self, quota_limit_bytes: u64) -> Self {
+        self.quota_limit_bytes = quota_limit_bytes;
+        self
+    }
+
+    pub fn audit_hmac_key(&self) -> &[u8] {
+        &self.audit_hmac_key
+    }
+
+    pub fn backup_signing_key(&self) -> Vec<u8> {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(b"porygon-backup-signing-key-v1:");
+        h.update(&self.audit_hmac_key);
+        h.finalize().to_vec()
+    }
+
+    pub fn quota_limit_bytes(&self) -> u64 {
+        self.quota_limit_bytes
+    }
+
+    /// Executes user-directed safe GC (Spec §19): removes dangling temporary blobs and
+    /// unreferenced blob objects while strictly preserving every blob referenced by
+    /// `baseline_entries`, `change_blobs`, or `publish_journal`.
+    pub fn run_safe_gc(&self) -> Result<GcSummary, String> {
+        let temp_blobs_cleaned =
+            content_store::Reconciler::cleanup_dangling_temporaries(&self.blob_dir)
+                .map_err(|e| format!("GC temp cleanup failed: {e}"))?;
+
+        let referenced = self
+            .state_reader
+            .get_all_referenced_blob_digests()
+            .map_err(|e| format!("GC reference scan failed: {e}"))?;
+        let all_blobs = self
+            .state_reader
+            .list_all_blob_references()
+            .map_err(|e| format!("GC blob table scan failed: {e}"))?;
+
+        let mut removed = 0u64;
+        let mut reclaimed_bytes = 0u64;
+
+        for (project_id, digest, size_bytes) in all_blobs {
+            if referenced.contains(&digest) {
+                continue;
+            }
+            // Remove physical blob file if present, then delete SQLite accounting row.
+            if digest.len() >= 2 {
+                let candidate = self
+                    .blob_dir
+                    .join(project_id.to_string())
+                    .join(&digest[..2])
+                    .join(format!("{digest}.blob"));
+                if candidate.exists() {
+                    let _ = std::fs::remove_file(&candidate);
+                }
+            }
+            if self
+                .state_writer
+                .delete_blob_reference(project_id, &digest)
+                .is_ok()
+            {
+                removed += 1;
+                reclaimed_bytes += size_bytes;
+            }
+        }
+
+        let summary = self
+            .state_reader
+            .get_storage_summary()
+            .map_err(|e| format!("GC summary query failed: {e}"))?;
+
+        let _ = self.state_writer.append_audit_event(
+            None,
+            None,
+            "GC_EXECUTED",
+            serde_json::json!({
+                "temp_blobs_cleaned": temp_blobs_cleaned,
+                "unreferenced_blobs_removed": removed,
+                "reclaimed_bytes": reclaimed_bytes,
+                "remaining_blobs": summary.blob_count,
+                "remaining_bytes": summary.total_bytes,
+            })
+            .to_string(),
+        );
+
+        Ok(GcSummary {
+            temp_blobs_cleaned,
+            unreferenced_blobs_removed: removed,
+            reclaimed_bytes,
+            remaining_blobs: summary.blob_count,
+            remaining_bytes: summary.total_bytes,
+        })
+    }
+
+    /// Installs the configured encrypted `BlobStore`, `KeyProvider`, and publish scratch dir.
+    pub fn with_execution_services(
+        mut self,
+        blob_store: Arc<content_store::BlobStore>,
+        key_provider: Arc<dyn domain::KeyProvider>,
+        backup_scratch_dir: impl Into<PathBuf>,
+    ) -> Self {
+        self.blob_store = Some(blob_store);
+        self.key_provider = key_provider;
+        self.backup_scratch_dir = backup_scratch_dir.into();
+        self
+    }
+
+    pub fn blob_store(&self) -> Option<&Arc<content_store::BlobStore>> {
+        self.blob_store.as_ref()
+    }
+
+    pub fn key_provider(&self) -> &Arc<dyn domain::KeyProvider> {
+        &self.key_provider
+    }
+
+    pub fn backup_scratch_dir(&self) -> &Path {
+        &self.backup_scratch_dir
+    }
+
+    /// Spawns the fenced background worker loop (`T0025`) bound to this coordinator's
+    /// state store, blob store, key provider, and permit release hook.
+    pub fn spawn_worker_loop(
+        self: &Arc<Self>,
+        config: scheduler::WorkerConfig,
+    ) -> Result<scheduler::WorkerHandle, CoordinatorError> {
+        let blob_store = self.blob_store.clone().ok_or_else(|| {
+            CoordinatorError::Application(ApplicationError::SchemaIntegrity(
+                "BlobStore must be configured before starting worker loop".to_string(),
+            ))
+        })?;
+        self.set_worker_queue_enabled(true);
+        let executor = Arc::new(crate::executor::DaemonToolExecutor::new(
+            self.state_writer.clone(),
+            blob_store,
+            self.key_provider.clone(),
+            self.backup_scratch_dir.clone(),
+        ));
+        let coord_ref = Arc::clone(self);
+        let on_complete: Arc<dyn Fn(&OperationId) + Send + Sync> = Arc::new(move |op_id| {
+            coord_ref.release_operation_permit(op_id);
+        });
+        Ok(scheduler::WorkerLoop::spawn(
+            self.state_writer.clone(),
+            executor,
+            on_complete,
+            config,
+        ))
+    }
+
+    /// Enables admitting incoming operations directly into `QUEUED` for background worker execution.
+    pub fn with_worker_queue_enabled(self, enabled: bool) -> Self {
+        self.worker_queue_enabled
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
+        self
+    }
+
+    pub fn set_worker_queue_enabled(&self, enabled: bool) {
+        self.worker_queue_enabled
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn worker_queue_enabled(&self) -> bool {
+        self.worker_queue_enabled
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn runtime(&self) -> &Arc<ApplicationRuntime> {
@@ -236,6 +431,15 @@ impl DaemonCoordinator {
     /// Startup reconciliation is an application use case (KTD1); daemon only wires ports.
     pub fn startup(&self) -> Result<StartupReconciliationSummary, CoordinatorError> {
         Ok(self.runtime.run_startup_sequence()?)
+    }
+
+    /// Strict startup reconciliation for the runnable daemon lifecycle (Spec 0002 R1, E2E-3).
+    pub fn startup_strict(&self) -> Result<StartupReconciliationSummary, CoordinatorError> {
+        Ok(self.runtime.run_startup_sequence_strict()?)
+    }
+
+    pub fn flush_audit_anchor_and_checkpoint(&self) -> Result<(), CoordinatorError> {
+        Ok(self.runtime.flush_audit_anchor_and_checkpoint()?)
     }
 
     pub fn handle_admit_operation(

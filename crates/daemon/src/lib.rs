@@ -4,9 +4,12 @@ pub mod backup;
 
 pub mod backpressure;
 pub mod coordinator;
+pub mod executor;
 pub mod ipc;
+pub mod keys;
 pub mod locks;
 pub mod reconciliation;
+pub mod runner;
 pub mod shutdown;
 
 // Re-export application primitives so existing daemon/mcp/cli paths keep compiling.
@@ -20,4 +23,7 @@ pub use application::{
 
 pub use backup::*;
 pub use coordinator::*;
+pub use executor::*;
 pub use ipc::*;
+pub use keys::*;
+pub use runner::*;
